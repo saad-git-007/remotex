@@ -188,11 +188,10 @@ def main() -> int:
             def video_test():
                 wait_until(video_ok, 30, what="decoded video")
                 fw, fh = stats["frameWidth"], stats["frameHeight"]
-                # The host may scale down to fit the viewer's codec level (headless
-                # Chromium offers H.264 level 3.1), so check the shape, not the size.
-                _assert(fw >= 640 and fh >= 360, f"resolution {fw}x{fh} too small")
-                _assert(abs(fw / fh - width / height) < 0.02,
-                        f"aspect {fw}x{fh} does not match screen {width}x{height}")
+                # Chromium offers every H.264 profile at level 3.1 (896x504 at 60 fps);
+                # the viewer must raise the level so the host streams the full screen.
+                _assert((fw, fh) == (width, height),
+                        f"stream {fw}x{fh} is not the full {width}x{height} screen")
                 sess = (http_json(base + "/api/status").get("sessions") or [{}])[0]
                 return (f"codec={stats['codec']} {fw}x{fh} frames={stats['framesDecoded']} "
                         f"encoder={sess.get('encoder')} capture={sess.get('capture')} fps={sess.get('fps')}")
