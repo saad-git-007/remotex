@@ -39,7 +39,19 @@ export function installTouchInput({
   if (mouseDock) {
     window.addEventListener('resize', invalidateDockRect, { passive: true });
     window.visualViewport?.addEventListener('resize', invalidateDockRect, { passive: true });
-    new MutationObserver(invalidateDockRect).observe(mouseDock, { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(() => {
+      invalidateDockRect();
+      // The stats HUD moves above the dock while the dock is showing.
+      invalidateHudRect();
+    }).observe(mouseDock, { attributes: true, attributeFilter: ['hidden'] });
+    // .dock-roomy on #viewer resizes the dock (mobile-ui.js).
+    const viewer = document.getElementById('viewer');
+    if (viewer) {
+      new MutationObserver(() => {
+        invalidateDockRect();
+        invalidateHudRect();
+      }).observe(viewer, { attributes: true, attributeFilter: ['class'] });
+    }
   }
   if (statsHud) {
     window.addEventListener('resize', invalidateHudRect, { passive: true });

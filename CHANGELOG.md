@@ -3,11 +3,14 @@
 ## Unreleased
 
 ### Changed
-- Bigger phone mouse controls. On portrait phones and tablets, where there is room below
-  the picture, the left and right buttons, the scroll wheel and the keyboard button are
-  about 40% larger, and the keyboard icon goes from 20 to 28 px. The mouse and the
-  keyboard button are centred together so they still fit a 320 px wide screen. Phones in
-  landscape keep the old size, because there the controls sit over the picture.
+- Bigger phone mouse controls. When they fit in the empty band below the picture, as on a
+  portrait phone showing a wide desktop, the left and right buttons, the scroll wheel and
+  the keyboard button are about 40% larger, and the keyboard icon goes from 20 to 28 px.
+  The mouse and the keyboard button are centred together so they still fit a 320 px wide
+  screen. Where the controls sit over the picture (landscape, a tablet in landscape, or
+  after "Match my screen") they keep the old size.
+- On phones, the file-transfer list and the stats overlay now sit above the mouse
+  controls instead of under them.
 
 ### Fixed
 - No video when built against OpenSSL 3.0.2 (Ubuntu 22.04): the viewer connected but

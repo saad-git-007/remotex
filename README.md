@@ -354,7 +354,7 @@ ctest --test-dir linux/build --output-on-failure
 # End-to-end tests on a private Xvfb display; the real desktop is never touched
 python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 11 checks
 python3 tests/linux/test_x11_panel.py --bin linux/build/remotex   # panel, QR, 3,000-step fuzz
-python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex  # Android Chrome emulation, 12 checks
+python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex  # Android Chrome emulation, 13 checks
 
 # Upstream web viewer tests (Node 22; set CHROME=/path/to/chrome if it is not found)
 node --test tests/*.test.mjs && python3 tests/web_smoke.py

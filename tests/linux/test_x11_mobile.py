@@ -17,6 +17,8 @@ Android user agent) and drives the viewer's touch UI:
   9. With Caps Lock on, typed text still arrives exactly as committed
  10. After the host stops (SIGTERM), the keyboard map is exactly as before
  11. The Ctrl+R key reaches the app as a shortcut
+ 12. Mouse dock layout: the bigger dock only where it fits below the picture, and
+     nothing (transfer queue, stats HUD, keyboard button) overlaps or leaves the screen
 
 Usage: python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex [--display :76]
 """
@@ -339,6 +341,67 @@ def main() -> int:
                 return "Caps Lock on: 'Caps Test é!' arrived unchanged; Caps Lock restored after"
             check("9. Caps Lock on", caps_lock)
 
+            layout_js = r"""(() => {
+              const box = (id) => {
+                const e = document.getElementById(id);
+                if (!e || e.hidden) return null;
+                const b = e.getBoundingClientRect();
+                return { l: b.left, r: b.right, t: b.top, b: b.bottom };
+              };
+              return {
+                roomy: document.getElementById('viewer').classList.contains('dock-roomy'),
+                dock: box('mouseDock'), kb: box('dockKeyboard'), video: box('screen'),
+                queue: box('transferQueue'), hud: box('statsHud'),
+              };
+            })()"""
+
+            def overlap(a, b):
+                return a["l"] < b["r"] and b["l"] < a["r"] and a["t"] < b["b"] and b["t"] < a["b"]
+
+            def dock_layout():
+                page.evaluate("document.activeElement && document.activeElement.blur()")
+                wait_for(lambda: page.evaluate("!document.getElementById('mouseDock').hidden"), 5,
+                         "mouse dock")
+                # Show the transfer queue and the stats HUD as they look during a transfer.
+                page.evaluate("""(() => {
+                  document.getElementById('transferQueue').hidden = false;
+                  document.getElementById('statsHud').hidden = false;
+                  document.getElementById('statsHudText').textContent =
+                    'H264 · 60 fps · 12 ms · 8.4 Mb/s · direct';
+                })()""")
+                seen = []
+                try:
+                    for w, h, big in [(384, 832, True), (360, 740, True), (320, 640, True),
+                                      (832, 384, False), (1180, 820, False)]:
+                        page.set_viewport_size({"width": w, "height": h})
+                        wait_for(lambda: page.evaluate(layout_js)["roomy"] == big, 5,
+                                 f"{'bigger' if big else 'normal'} dock at {w}x{h}")
+                        time.sleep(0.3)
+                        lay = page.evaluate(layout_js)
+                        dock, kb, video, queue, hud = (lay[k] for k in ("dock", "kb", "video", "queue", "hud"))
+                        for name, b in [("dock", dock), ("keyboard button", kb),
+                                        ("transfer queue", queue), ("stats HUD", hud)]:
+                            _assert(b is not None, f"{name} hidden at {w}x{h}")
+                            _assert(b["l"] >= -0.5 and b["r"] <= w + 0.5 and b["t"] >= -0.5
+                                    and b["b"] <= h + 0.5, f"{name} off screen at {w}x{h}: {b}")
+                        _assert(queue["b"] <= dock["t"] + 0.5 and not overlap(queue, kb),
+                                f"transfer queue overlaps the mouse controls at {w}x{h}")
+                        _assert(not overlap(hud, dock) and not overlap(hud, kb),
+                                f"stats HUD covered by the mouse controls at {w}x{h}")
+                        _assert(not overlap(hud, queue), f"stats HUD under the transfer queue at {w}x{h}")
+                        if big:
+                            _assert(dock["t"] >= video["b"] - 0.5 and kb["t"] >= video["b"] - 0.5,
+                                    f"bigger dock covers the picture at {w}x{h}")
+                        seen.append(f"{w}x{h} {'big' if big else 'normal'}")
+                finally:
+                    page.set_viewport_size({"width": 384, "height": 832})
+                    page.evaluate("""(() => {
+                      document.getElementById('transferQueue').hidden = true;
+                      document.getElementById('statsHud').hidden = true;
+                    })()""")
+                return "no overlap, all on screen: " + ", ".join(seen)
+            check("12. Mouse dock layout", dock_layout)
+
             if errors:
                 results.append(("0. Page errors", False, "; ".join(errors[:3])))
             else:
@@ -376,7 +439,7 @@ def main() -> int:
     for name, ok, detail in sorted(results, key=lambda r: int(r[0].split(".")[0])):
         ok_all &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<34}  {detail}")
-    return 0 if ok_all and len(results) == 12 else 1
+    return 0 if ok_all and len(results) == 13 else 1
 
 
 if __name__ == "__main__":
