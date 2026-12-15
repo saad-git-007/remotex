@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx4 (2026-12-15)
 
 ### Changed
 - Bigger phone mouse controls. When they fit in the empty band below the picture, as on a
