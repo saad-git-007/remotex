@@ -105,6 +105,7 @@ them.
 | **Mouse and keyboard** | Wayland virtual pointer and keyboard | XTEST, with modifier sync |
 | **Typing on a phone** | Text typed or pasted on a phone keyboard is dropped; only Backspace and Enter arrive | Typed, predicted and pasted text arrives as Unicode, including characters missing from the desktop's keyboard layout, with Caps Lock and held modifiers handled |
 | **Copy on the desktop, paste on the phone** | Not sent to the viewer | Each desktop copy is pushed to the viewer as it happens (XFixes), so Ctrl+C on the PC reaches the phone's clipboard |
+| **File manager** | Files only go from the viewer to the host, by drag and drop, into `~/Downloads`, the Desktop or the clipboard. A Linux host can't send files back. | A **Files** button in the toolbar browses the host's home folder. Upload files or folders into the folder shown, from a phone too, and download files from the host to the viewing device. |
 | **Cmd key on a Mac or iPad keyboard** | Sent as Super, so Cmd shortcuts open GNOME menus | Sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+A work as they do on the Mac |
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
@@ -156,11 +157,26 @@ From TailRemote:
   *Direct Network* mode works on a LAN or any VPN, with a token.
 - **Desktop and touch input.** The mobile UI has a local cursor, touch gestures and a
   special-keys bar.
-- **Clipboard sync and file transfer** in both directions. Uploaded files go to `~/Downloads`.
+- **Clipboard sync and drag-and-drop upload.** Files dropped on the picture go to
+  `~/Downloads`, the Desktop, or the folder under the pointer.
 - **Multi-monitor.** You pick the screen to show from the viewer.
 
 Added by RemoteX: everything in the [functionality table](#functionality) above, plus
 isolated end-to-end tests that run on a private Xvfb display.
+
+### Copying files
+
+Press **Files** in the viewer's toolbar. The panel shows the host's home folder.
+
+- **To the host:** open the folder you want, then press **Upload files** (or **Upload
+  folder** on a computer), or drop files and folders on the panel. A file never
+  overwrites another: a copy with the same name gets a number added.
+- **From the host:** select files (click or tap them) and press **Download**. They go
+  where your browser saves downloads; on Android that is the Downloads folder.
+- Double-click a file to download it. **Hidden files** shows names that start with a dot.
+
+Only the home folder can be browsed. Links that lead outside it are hidden and refused.
+To turn the file manager off, set `REMOTEX_DISABLE_FILE_BROWSER=1`.
 
 ## Quick start
 
@@ -251,6 +267,7 @@ Settings go in `~/.config/remotex/env`, one `KEY=value` per line. Apply changes 
 | `REMOTEX_ALLOWED_LOGINS` | Extra Tailscale logins allowed to connect, comma-separated. The host owner is always allowed. |
 | `REMOTEX_VAAPI_DEVICE` | Pin the encoder to one GPU, e.g. `/dev/dri/renderD129` or `129`. |
 | `REMOTEX_DISABLE_HEVC=1` | Offer H.264 only, e.g. when the only HEVC-capable GPU is slow. |
+| `REMOTEX_DISABLE_FILE_BROWSER=1` | Turn off the **Files** panel: the host's folders can't be listed or downloaded from the viewer. Drag-and-drop upload still works. |
 | `REMOTEX_FORCE_HEVC=1` | Offer HEVC even when Intel's iHD driver can only encode it in low-power constant-QP mode (see [Status and limitations](#status-and-limitations)). |
 
 | Command | Description |
@@ -286,6 +303,12 @@ fingerprints bound to the signalling channel. It changes these things:
   socket in `$XDG_RUNTIME_DIR/remotex/`, and both ends check each other's user. On
   `127.0.0.1`, only processes running as the same user are treated as local. Other
   accounts on the machine get no access, and can't read the Direct Network token either.
+- **The file manager stays in your home folder.** Every path the viewer sends is resolved
+  on the host and must stay inside the home folder: `..`, absolute paths and links that
+  lead out of it are refused. Listing a folder allows uploads into it for 15 minutes.
+  Each download gets a random link that expires after 30 minutes. Remote control can already
+  read any of your files, so this adds no access, but you can turn it off with
+  `REMOTEX_DISABLE_FILE_BROWSER=1`.
 - **Hardening:**
   - anti-framing headers on the viewer;
   - access, upload and download tokens from the kernel CSPRNG only;
@@ -353,7 +376,7 @@ cmake -S linux -B build-wayland -G Ninja -DREMOTEX_BACKEND=wayland && cmake --bu
 ctest --test-dir linux/build --output-on-failure
 
 # End-to-end tests on a private Xvfb display; the real desktop is never touched
-python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 11 checks
+python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 12 checks
 python3 tests/linux/test_x11_panel.py --bin linux/build/remotex   # panel, QR, 3,000-step fuzz
 python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex  # Android Chrome emulation, 13 checks
 

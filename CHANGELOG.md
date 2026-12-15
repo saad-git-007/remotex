@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+- File manager in the viewer. A **Files** button in the toolbar opens a panel that
+  browses the host's home folder:
+  - upload files, or whole folders on a computer, into the folder shown, from a phone
+    too;
+  - drop files and folders on the panel;
+  - select files and download them to the viewing device.
+
+  Paths are resolved on the host and must stay inside the home folder: `..`, absolute
+  paths and links that lead out of it are refused. Uploads reuse the drag-and-drop
+  upload, so a file never overwrites another. Each download gets a random link that
+  expires after 30 minutes. `REMOTEX_DISABLE_FILE_BROWSER=1` turns it off. New C unit
+  tests cover the path checks, and a new end-to-end check (12) lists, downloads,
+  uploads and tries the refused paths in a real browser.
+
 ### Fixed
 - Cmd on a Mac did the wrong thing on a Linux desktop. The viewer sent Cmd as the Super
   key, so Cmd+C and Cmd+V didn't copy or paste, Cmd+V opened GNOME's notification list

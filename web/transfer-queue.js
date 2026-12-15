@@ -168,6 +168,13 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     return t('transfer.toastSavedDownloads', { summary });
   }
 
+  // RemoteX: tell the job's owner (the Files panel) once it has finished, failed or been cancelled.
+  function settle(job) {
+    const cb = job.onSettled;
+    job.onSettled = null;
+    try { cb?.(job.status); } catch {}
+  }
+
   function removeJob(job) {
     clearTimeout(job.queueTimer);
     clearTimeout(job.dismissTimer);
@@ -192,6 +199,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       try { xhr.abort(); } catch {}
     }
     job.xhrs.clear();
+    settle(job);
     scheduleRenderQueue();
     pumpScheduler();
   }
@@ -336,12 +344,14 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       job.status = 'error';
       job.showInQueue = true;
       scheduleRenderQueue();
+      settle(job);
       return;
     }
 
     job.status = 'done';
     job.uploadedBytes = job.totalBytes;
     job.etaSec = 0;
+    settle(job);
 
     if (!job.showInQueue) {
       removeJob(job);
@@ -436,7 +446,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     }
   }
 
-  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null } = {}) {
+  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null, onSettled = null } = {}) {
     const totalBytes = items.reduce((sum, it) => sum + it.size, 0);
     const now = performance.now();
     const isLargeOrMany = totalBytes >= TINY_JOB_MAX_BYTES || items.length >= TINY_JOB_MAX_FILES;
@@ -448,6 +458,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       destPath,
       targetLabel,
       autoPaste,
+      onSettled,
       pasted: false,
       items,
       topLevelNames,

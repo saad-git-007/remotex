@@ -551,6 +551,16 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/list") == 0) {
+        tr_host_handle_files_list(host, conn, req);
+        return;
+    }
+
+    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/fetch") == 0) {
+        tr_host_handle_files_fetch(host, conn, req);
+        return;
+    }
+
     if (strncmp(req->path, "/api/", 5) == 0) {
         tailhttp_send_error(conn, 404, "Endpoint not implemented", NULL, false);
         return;

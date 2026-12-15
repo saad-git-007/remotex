@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
+#include "transfer/tr_files.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -52,6 +53,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "url", host->url);
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
     tr_jb_kv_bool(&jb, "accessibility", true);
+    tr_jb_kv_bool(&jb, "fileBrowser", !tr_files_disabled());
 
     tr_jb_kv_arr_begin(&jb, "codecs");
     if (hevc) tr_jb_str(&jb, "H265");

@@ -171,6 +171,7 @@ export function installPanels({
     disposeModes();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
+    delete panel.dataset.view;
     content.replaceChildren();
     panel.setAttribute('aria-label', title);
     activeTrigger = trigger || null;
@@ -742,5 +743,5 @@ export function installPanels({
     if (current) readReceiver(current).catch((error) => (receiver.textContent = error.message));
   };
 
-  return { closePanel, refreshUpdate, setDataSaver };
+  return { closePanel, openPanel, refreshUpdate, setDataSaver };
 }

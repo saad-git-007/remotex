@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -296,6 +297,65 @@ def main() -> int:
                 return f"saved {saved.name} ({saved.stat().st_size} bytes)"
             check("8. File upload to Downloads", upload_test)
 
+            def file_browser_test():
+                docs = home / "Documents"
+                docs.mkdir(exist_ok=True)
+                (docs / "remote.txt").write_text("from the remote computer\n")
+                (home / ".hidden-note").write_text("x")
+                outside = tmp / "outside"
+                outside.mkdir(exist_ok=True)
+                (outside / "secret.txt").write_text("secret")
+                (home / "escape").symlink_to(outside)
+
+                # Refusals, sent from Python so the page's error log stays clean.
+                def refused(path, endpoint="list"):
+                    try:
+                        http_json(base + f"/api/files/{endpoint}", "POST", {"path": path}, origin=base)
+                    except urllib.error.HTTPError as e:
+                        return e.code
+                    return 200
+                for path, endpoint, want in (("..", "list", 400), ("/etc", "list", 400),
+                                             ("escape", "list", 403),
+                                             ("escape/secret.txt", "fetch", 403),
+                                             ("Documents", "fetch", 400)):
+                    got = refused(path, endpoint)
+                    _assert(got == want, f"{endpoint} {path!r} -> {got}, expected {want}")
+                try:
+                    http_json(base + "/api/files/list", "POST", {"path": ""}, origin="https://evil.example")
+                    raise Fail("list from another origin was allowed")
+                except urllib.error.HTTPError as e:
+                    _assert(e.code == 403, f"cross-origin list -> {e.code}")
+
+                # The panel, as a person uses it. The button shows once the host reports support.
+                _assert(page.evaluate("!document.getElementById('filesButton').hidden"),
+                        "Files button is hidden")
+                page.evaluate("document.getElementById('filesButton').click()")
+                page.locator('.filesRow[data-name="Documents"]').wait_for(timeout=8000)
+                names = page.eval_on_selector_all(".filesRow", "rs => rs.map(r => r.dataset.name)")
+                _assert("escape" not in names, f"link out of home is listed: {names}")
+                _assert(".hidden-note" not in names, "hidden file shown by default")
+                page.locator('.filesRow[data-name="Documents"]').click()
+                page.locator('.filesRow[data-name="remote.txt"]').wait_for(timeout=8000)
+
+                page.locator('.filesRow[data-name="remote.txt"]').click()
+                with page.expect_download(timeout=10000) as dl_info:
+                    page.locator(".filesActions .filesPrimary", has_text="Download").click()
+                dl = dl_info.value
+                got = Path(dl.path()).read_text()
+                _assert(got == "from the remote computer\n", f"downloaded {got!r}")
+                _assert(dl.suggested_filename == "remote.txt", f"name {dl.suggested_filename!r}")
+
+                page.set_input_files("#filesUploadInput", files=[
+                    {"name": "from-viewer.txt", "mimeType": "text/plain", "buffer": b"uploaded into Documents"}])
+                page.locator('.filesRow[data-name="from-viewer.txt"]').wait_for(timeout=10000)
+                saved = docs / "from-viewer.txt"
+                _assert(saved.read_text() == "uploaded into Documents", "upload content differs")
+
+                page.keyboard.press("Escape")
+                return ("listed Home and Documents, downloaded remote.txt, uploaded into Documents; "
+                        ".., /etc, link out of home and cross-origin refused")
+            check("12. File browser", file_browser_test)
+
             check("1. Page errors", lambda: (_assert(not errors, "; ".join(errors[:5])), "none")[-1])
             browser.close()
 
@@ -414,7 +474,7 @@ def main() -> int:
     for name, ok, detail in sorted(results):
         ok_all &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<{width_name}}  {detail}")
-    return 0 if ok_all and len(results) == 11 else 1
+    return 0 if ok_all and len(results) == 12 else 1
 
 
 def _status_ok(base):
