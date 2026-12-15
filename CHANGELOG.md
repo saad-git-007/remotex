@@ -9,6 +9,12 @@
   OpenSSL, so the browser dropped every RTP packet after the first. Each tag is now
   computed on a copy of the keyed context. CI runs the TailRTC OpenSSL tests on
   Ubuntu 22.04 too.
+- Distorted video (smearing, ghosting, doubled text that grows until the next keyframe)
+  on Intel GPUs where the HuC firmware isn't loaded, e.g. Tiger Lake Iris Xe on Ubuntu
+  22.04. The driver then offers HEVC only on its low-power entrypoint in constant-QP
+  mode, and those P-frames decode wrongly. RemoteX no longer offers HEVC in that mode, so
+  viewers get H.264, which that path encodes correctly. `REMOTEX_FORCE_HEVC=1` restores
+  the old behaviour.
 
 ## RemoteX 2.1.0-rx3 (2026-12-15)
 
