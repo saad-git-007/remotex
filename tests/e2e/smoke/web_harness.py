@@ -88,7 +88,7 @@ def launch_chrome(chrome_path: str, profile_dir: Path) -> tuple[subprocess.Popen
         stderr=subprocess.DEVNULL,
     )
     port_file = profile_dir / "DevToolsActivePort"
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 60.0  # Chrome can take >15 s to start on CI runners
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Chrome exited unexpectedly with code {proc.returncode}")
