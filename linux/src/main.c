@@ -130,7 +130,8 @@ static void print_help(void) {
         "Environment:\n"
         "  REMOTEX_ALLOWED_LOGINS      Extra Tailscale logins allowed besides the owner (comma list)\n"
         "  REMOTEX_VAAPI_DEVICE        Pin the encoder GPU, e.g. /dev/dri/renderD129\n"
-        "  REMOTEX_DISABLE_HEVC=1      Offer H.264 only\n\n"
+        "  REMOTEX_DISABLE_HEVC=1      Offer H.264 only\n"
+        "  REMOTEX_FORCE_HEVC=1        Offer HEVC even in low-power constant-QP mode\n\n"
         "Source (AGPL-3.0): https://github.com/saad-git-007/remotex\n"
         "RemoteX is a modified version of TailRemote by Lewis Orton,\n"
         "https://github.com/LewisOrton/tailremote\n",

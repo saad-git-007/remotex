@@ -259,6 +259,36 @@ static bool probe_profile_entrypoint(const vaapi_libs_t *l, VADisplay dpy,
     return false;
 }
 
+/*
+ * RemoteX: some drivers offer HEVC only on the low-power (VDENC) entrypoint
+ * with constant-QP rate control. Intel's iHD driver does this when the HuC
+ * firmware isn't loaded, which is the kernel default up to Tiger Lake
+ * (i915.enable_guc unset). In that state its HEVC P-frames decode with
+ * corruption that grows until the next keyframe (seen on Iris Xe with iHD
+ * 22.3.1), while H.264 on the same path is clean. Don't offer HEVC there, so
+ * viewers negotiate H.264, unless another GPU encodes HEVC properly.
+ * REMOTEX_FORCE_HEVC=1 offers it anyway.
+ */
+static bool hevc_config_is_reliable(const char *dev_path, VAEntrypoint ep, uint32_t rc) {
+    if (ep != VAEntrypointEncSliceLP || rc != VA_RC_CQP) {
+        return true;
+    }
+    const char *force = getenv("REMOTEX_FORCE_HEVC");
+    if (force && force[0] && strcmp(force, "0") != 0) {
+        return true;
+    }
+    static bool warned = false;
+    if (!warned) {
+        warned = true;
+        fprintf(stderr,
+                "RemoteX: not using %s for HEVC: its driver encodes HEVC only in low-power "
+                "constant-QP mode, which produces corrupted frames (on Intel: the HuC "
+                "firmware isn't loaded; set i915 enable_guc=2). H.264 is unaffected. "
+                "REMOTEX_FORCE_HEVC=1 overrides this.\n", dev_path);
+    }
+    return false;
+}
+
 bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264_profile_idc,
                            int *out_fd, VADisplay *out_dpy,
                            VAProfile *out_profile, VAEntrypoint *out_ep,
@@ -345,6 +375,9 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
             uint32_t rc = VA_RC_CBR;
             uint32_t packed = 0;
             if (probe_profile_entrypoint(l, dpy, candidates[c], &ep, &rc, &packed)) {
+                if (codec == TR_CODEC_HEVC && !hevc_config_is_reliable(dev_path, ep, rc)) {
+                    continue;
+                }
                 *out_fd      = fd;
                 *out_dpy     = dpy;
                 *out_profile = candidates[c];

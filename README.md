@@ -108,7 +108,7 @@ them.
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
 | **QR code in a terminal** | Not available | `remotex qr` prints the viewer address as a QR code |
-| **GPU and codec choice** | First render node that works | `REMOTEX_VAAPI_DEVICE` pins the GPU, `REMOTEX_DISABLE_HEVC` offers H.264 only |
+| **GPU and codec choice** | First render node that works | `REMOTEX_VAAPI_DEVICE` pins the GPU, `REMOTEX_DISABLE_HEVC` offers H.264 only. HEVC is not offered when the driver can only encode it in a mode known to corrupt frames. |
 | **Install** | Arch package | Debian/Ubuntu `.deb`, or a per-user installer that needs no root |
 | **App icon** | TailRemote's | RemoteX's own, with Android adaptive and iPhone home-screen versions |
 
@@ -250,6 +250,7 @@ Settings go in `~/.config/remotex/env`, one `KEY=value` per line. Apply changes 
 | `REMOTEX_ALLOWED_LOGINS` | Extra Tailscale logins allowed to connect, comma-separated. The host owner is always allowed. |
 | `REMOTEX_VAAPI_DEVICE` | Pin the encoder to one GPU, e.g. `/dev/dri/renderD129` or `129`. |
 | `REMOTEX_DISABLE_HEVC=1` | Offer H.264 only, e.g. when the only HEVC-capable GPU is slow. |
+| `REMOTEX_FORCE_HEVC=1` | Offer HEVC even when the driver can only encode it in low-power constant-QP mode (see [Status and limitations](#status-and-limitations)). |
 
 | Command | Description |
 | :--- | :--- |
@@ -394,6 +395,12 @@ and push a `v<version>` tag. The release workflow builds, attests and publishes 
   checked on Xorg.
 - The `.deb` targets Ubuntu 24.04+ and Debian 13+ on x86_64. Other systems can build from
   source.
+- On Intel GPUs up to Tiger Lake (11th gen), the kernel doesn't load the HuC firmware by
+  default. The media driver then encodes HEVC only in low-power constant-QP mode, and those
+  streams show smearing and ghosting that grows until the next keyframe. RemoteX detects
+  this and offers H.264 instead; the host log says so. To get HEVC and bitrate control
+  back, load HuC: put `options i915 enable_guc=2` in a file in `/etc/modprobe.d/`, run
+  `sudo update-initramfs -u` and reboot.
 - See [What RemoteX leaves out](#what-remotex-leaves-out) for features that need upstream
   TailRemote.
 
