@@ -150,3 +150,28 @@ jobs:
           cmake -S tailrtc -B build-tailrtc-openssl -DTAILRTC_CRYPTO_BACKEND=openssl -DTAILRTC_BUILD_TESTS=ON -DTAILRTC_ENABLE_SANITIZERS=ON
           cmake --build build-tailrtc-openssl --parallel
           ctest --test-dir build-tailrtc-openssl --output-on-failure
+
+  # RemoteX: OpenSSL 3.0.2 (Ubuntu 22.04) behaves differently from Ubuntu 24.04's
+  # OpenSSL. Re-arming an HMAC context with EVP_MAC_init(ctx, NULL, 0, NULL) gave
+  # wrong SRTP tags there, which test_dtls_srtp catches only on that version.
+  tailrtc-openssl-3-0-2:
+    name: TailRTC unit tests · OpenSSL 3.0.2 (Ubuntu 22.04, ASan/UBSan)
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libssl-dev
+          dpkg-query -W libssl3
+
+      - name: TailRTC tests (OpenSSL 3.0.2)
+        run: |
+          cmake -S tailrtc -B build-tailrtc-openssl -G Ninja -DTAILRTC_CRYPTO_BACKEND=openssl -DTAILRTC_BUILD_TESTS=ON -DTAILRTC_ENABLE_SANITIZERS=ON
+          cmake --build build-tailrtc-openssl --parallel
+          ctest --test-dir build-tailrtc-openssl --output-on-failure

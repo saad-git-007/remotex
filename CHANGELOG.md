@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- No video when built against OpenSSL 3.0.2 (Ubuntu 22.04): the viewer connected but
+  stayed black, and mouse and keyboard input stopped with it. TailRTC re-armed its SRTP
+  HMAC context with `EVP_MAC_init(ctx, NULL, 0, NULL)`, which gives wrong tags on that
+  OpenSSL, so the browser dropped every RTP packet after the first. Each tag is now
+  computed on a copy of the keyed context. CI runs the TailRTC OpenSSL tests on
+  Ubuntu 22.04 too.
+
 ## RemoteX 2.1.0-rx3 (2026-12-15)
 
 ### Security
