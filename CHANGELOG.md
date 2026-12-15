@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Cmd on a Mac did the wrong thing on a Linux desktop. The viewer sent Cmd as the Super
+  key, so Cmd+C and Cmd+V didn't copy or paste, Cmd+V opened GNOME's notification list
+  and Cmd on its own opened the Activities overview. When the viewer runs on a Mac, or on
+  an iPad with a keyboard, and the host isn't a Mac, Cmd is now sent as Ctrl: Cmd+C,
+  Cmd+V, Cmd+Z, Cmd+A and Cmd+click work as they do on the Mac. Holding Control and Cmd
+  together counts as one Ctrl. Other keyboards keep the Super key. New unit tests cover
+  the mapping.
+
 ## RemoteX 2.1.0-rx5 (2026-12-15)
 
 ### Fixed

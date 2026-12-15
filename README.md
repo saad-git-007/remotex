@@ -105,6 +105,7 @@ them.
 | **Mouse and keyboard** | Wayland virtual pointer and keyboard | XTEST, with modifier sync |
 | **Typing on a phone** | Text typed or pasted on a phone keyboard is dropped; only Backspace and Enter arrive | Typed, predicted and pasted text arrives as Unicode, including characters missing from the desktop's keyboard layout, with Caps Lock and held modifiers handled |
 | **Copy on the desktop, paste on the phone** | Not sent to the viewer | Each desktop copy is pushed to the viewer as it happens (XFixes), so Ctrl+C on the PC reaches the phone's clipboard |
+| **Cmd key on a Mac or iPad keyboard** | Sent as Super, so Cmd shortcuts open GNOME menus | Sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+A work as they do on the Mac |
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
 | **QR code in a terminal** | Not available | `remotex qr` prints the viewer address as a QR code |

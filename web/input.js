@@ -16,7 +16,22 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
+// RemoteX: on a Mac (or an iPad with a keyboard), Cmd does the job Ctrl does on
+// Linux and Windows. When such a viewer controls a host that isn't a Mac, Cmd is
+// sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+click work as they do on the Mac.
+const cmdToCtrl = { MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' };
+
+export function detectAppleKeyboard() {
+  if (typeof navigator === 'undefined') return false;
+  const platform = navigator.userAgentData?.platform || navigator.platform || '';
+  return /^(macOS|Mac|iPhone|iPad|iPod)/i.test(platform) ||
+    /Macintosh|iPhone|iPad|iPod/.test(navigator.userAgent || '');
+}
+
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction, appleKeyboard = detectAppleKeyboard() }) {
+  const cmdAsCtrl = () => appleKeyboard && getHost?.()?.platform !== 'macos';
+  const mapCode = (code) => (cmdAsCtrl() && cmdToCtrl[code]) || code;
+  const mapFlags = (flags) => (cmdAsCtrl() && (flags & 8) ? (flags & ~8) | 2 : flags);
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -145,6 +160,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   };
   let lastClick = { button: -1, count: 0 };
   const held = new Set();
+  // Keys as pressed on the device, before Cmd is mapped to Ctrl.
+  const physicalHeld = new Set();
   const wireHeld = new Set();
   const pendingModReleases = new Map();
   const { latched } = state;
@@ -186,10 +203,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       (event?.metaKey ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0);
     for (const code of latched) flags |= modifierBits[code];
-    return flags;
+    return mapFlags(flags);
   }
   function eventModifiers(event) {
-    return (
+    return mapFlags(
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
       (event?.altKey ? 4 : 0) |
@@ -421,13 +438,23 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       enqueue(() => onRemoteClipboardAction());
     }
     event.preventDefault();
-    if (down) {
-      held.add(event.code);
-    } else {
-      held.delete(event.code);
-      if (latched.delete(event.code)) onModifiersChange?.();
+    const code = mapCode(event.code);
+    // With Cmd sent as Ctrl, Control and Cmd are the same key on the host: while
+    // one of them is held, the other's press and release must not reach it.
+    let shared = false;
+    for (const other of physicalHeld) {
+      if (other !== event.code && mapCode(other) === code) shared = true;
     }
-    key(down ? 'down' : 'up', event.code, eventModifiers(event), event.repeat);
+    if (down) physicalHeld.add(event.code);
+    else physicalHeld.delete(event.code);
+    if (shared) return;
+    if (down) {
+      held.add(code);
+    } else {
+      held.delete(code);
+      if (latched.delete(code)) onModifiersChange?.();
+    }
+    key(down ? 'down' : 'up', code, eventModifiers(event), event.repeat);
   }
   stage.addEventListener('keydown', hardwareKey);
   stage.addEventListener('keyup', hardwareKey);
@@ -485,6 +512,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     const hadLatched = latched.size > 0;
     for (const code of [...wireHeld]) emitKey('up', code, 0);
     held.clear();
+    physicalHeld.clear();
     wireHeld.clear();
     latched.clear();
     pendingModReleases.clear();
@@ -511,6 +539,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     endPinch();
     const hadLatched = latched.size > 0;
     held.clear();
+    physicalHeld.clear();
     wireHeld.clear();
     latched.clear();
     pendingModReleases.clear();
