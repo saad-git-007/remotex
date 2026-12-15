@@ -171,9 +171,15 @@ export async function setViewerOffer(pc, display, fps, codec) {
     const targetLevel = levels[maxIdx][0];
 
     // Chrome's default H.264 offer advertises 720p30 even on 4K60 hardware.
-    // Check the actual decoder for each H.264 profile shared with VideoToolbox.
-    const profileIDs = new Set([...offer.sdp.matchAll(/profile-level-id=((?:42e0|640c|6400)[0-9a-f]{2})\b/gi)]
-      .map((m) => m[1]));
+    // Check the actual decoder for every offered profile and raise each level it can
+    // handle. All of them matter: the host picks High, then Main, then Constrained
+    // Baseline before it looks at levels. Chrome on Linux offers Main but not High, so a
+    // Main left at level 3.1 beat a raised Constrained Baseline and capped the stream at
+    // 896x504 for a 1080p60 screen.
+    const profileIDs = new Set(offer.sdp.split('\r\n')
+      .filter((line) => line.startsWith('a=fmtp:') && line.includes('packetization-mode=1'))
+      .map((line) => /profile-level-id=([0-9a-f]{6})\b/i.exec(line)?.[1])
+      .filter(Boolean));
     h264Work = Promise.all([...profileIDs].map(async (id) => {
       const currentLevel = parseInt(id.slice(-2), 16);
       if (currentLevel >= targetLevel) return;

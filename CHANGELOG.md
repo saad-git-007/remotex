@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Blurry picture in Chrome on Linux. Chrome there offers H.264 Main but not High, at
+  level 3.1, and the viewer raised the level only for High and Constrained Baseline. The
+  host prefers Main to Constrained Baseline, so it took Main at level 3.1 and streamed a
+  1920×1080 screen at 896×504, which the viewer then stretched. The viewer now raises
+  every offered profile the decoder can handle, and Chrome gets the full resolution.
+  Firefox and the phones were not affected. The end-to-end test now requires the stream
+  to match the screen size, and new unit tests cover the offer.
+
 ## RemoteX 2.1.0-rx4 (2026-12-15)
 
 ### Changed
