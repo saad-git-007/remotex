@@ -1,36 +1,39 @@
 # Security Policy
 
-## Security Model
+## Security model
 
-TailRemote is designed around peer-to-peer, end-to-end encrypted remote access:
+RemoteX gives full remote control of a Linux desktop, so it is built to refuse
+anything it cannot attribute to the host's owner.
 
-- **Tailscale mode (default)**: All signaling and media run directly over your private Tailscale WireGuard tailnet via Tailscale Serve HTTPS (`7443`) and WebRTC DTLS/SRTP, with no third-party relay servers and no TailRemote account.
-- **LAN / VPN mode**: Uses a host-generated access token with per-IP rate limiting, HttpOnly/SameSite session cookies, and optional TLS. Do not expose the LAN / VPN port directly to the public internet.
-- **Privileged input (Remote Unlock)**: Uses a minimal local-only helper (`SMAppService` LaunchDaemon on macOS, Windows Service on Windows) that accepts input only from the authenticated local host process.
+- **Transport.** Video, audio and input travel over WebRTC with DTLS-SRTP encryption,
+  through Tailscale's WireGuard network or your LAN. No relay server or vendor account
+  is involved.
+- **Tailscale mode (default).** The viewer is served through `tailscale serve` HTTPS on
+  port 7443 and is reachable from the tailnet only. RemoteX accepts a request only when:
+  - the loopback connection is owned by `tailscaled` (root), and
+  - `Tailscale-User-Login` names the account that owns the host, or an account listed
+    in `REMOTEX_ALLOWED_LOGINS`.
+- **Local access.** The panel and CLI talk to the host on `127.0.0.1:7442`. Only
+  processes running as the host's own user are trusted. Other local accounts get no
+  access.
+- **Direct Network (LAN / VPN) mode.** This mode is off by default. It listens on all
+  interfaces over plain HTTP and is protected by a random token, per-IP rate limiting
+  and HttpOnly, SameSite=Strict cookies. Use it only on networks you trust, and never
+  expose it to the internet.
+- **Installation.** The installer is per-user. It never changes firewall rules and
+  needs no root.
 
-## Release Integrity & Privacy
+## Supported versions
 
-- Official published releases on `github.com/LewisOrton/tailremote/releases` are built directly from public source on GitHub-hosted Actions runners and ship with SHA-256 checksums (`SHA256SUMS.txt`), GitHub build provenance attestations, and OS code signatures (Apple Developer ID signing and notarization on macOS; Authenticode EV on Windows when signing is configured; unsigned CI or fork builds are for testing only).
-- TailRemote collects zero telemetry, analytics, or user data. All video, audio, and input stays peer-to-peer on your own network.
+Only the latest commit on `main` gets security fixes.
 
-## Supported Versions
+## Reporting a vulnerability
 
-Security fixes are released for the latest version of TailRemote.
+Report problems privately through
+[GitHub security advisories](https://github.com/saad-git-007/remotex/security/advisories/new).
+Don't open a public issue. Include the commit, the steps to reproduce, and the
+impact.
 
-| Version | Supported |
-| :--- | :--- |
-| Latest release | Yes |
-| Older releases | No (please update to the latest release) |
-
-## Reporting a Vulnerability
-
-**Please do not report security vulnerabilities through public GitHub issues.**
-
-Instead, use **[GitHub Private Vulnerability Reporting (Security Advisories)](https://github.com/LewisOrton/tailremote/security/advisories/new)** to send a private report directly to Lewis Orton.
-
-Please include:
-- A clear description of the vulnerability and potential impact
-- Steps to reproduce or a minimal proof of concept
-- Affected platform (macOS, Windows, Linux / Omarchy, or Web viewer) and TailRemote version
-
-I aim to acknowledge reports within 48 hours and coordinate a fix before public disclosure.
+If the problem is in code inherited unchanged from TailRemote (for example `tailrtc/`,
+or the macOS and Windows hosts), please also report it upstream:
+https://github.com/LewisOrton/tailremote/security

@@ -1,7 +1,8 @@
----
-name: tailremote
-description: Autonomously install, configure networking, start, inspect, and troubleshoot TailRemote remote desktop host via CLI.
----
+<!--
+RemoteX note: this is upstream TailRemote's agent skill, kept for reference only.
+It describes installing official TailRemote releases (including a `ufw allow in on tailscale0`
+step that RemoteX deliberately avoids). It does not apply to RemoteX; see README.md.
+-->
 
 # TailRemote Agent Skill
 

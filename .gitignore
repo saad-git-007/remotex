@@ -7,3 +7,8 @@ macos/dist/
 __pycache__/
 dist/
 tailrtc/.deps/
+
+# RemoteX build trees
+linux/build/
+build/
+build-*/

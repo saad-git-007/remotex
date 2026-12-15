@@ -1,5 +1,41 @@
 # Changelog
 
+## RemoteX 2.1.0-rx1 (2026-12-14)
+
+First RemoteX release, based on TailRemote v2.1.0.
+
+### Added
+- Native Xorg backend for the Linux host:
+  - MIT-SHM capture driven by XDamage, with RandR multi-monitor and the XFixes cursor;
+  - XTEST input;
+  - `xclip` clipboard sync;
+  - an X11 host panel with a pixel-snapped QR code;
+  - idle inhibit through `gnome-session-inhibit`.
+- `remotex qr [--direct]` prints the viewer URL as a QR code in the terminal.
+- `REMOTEX_ALLOWED_LOGINS`, `REMOTEX_VAAPI_DEVICE` and `REMOTEX_DISABLE_HEVC` settings.
+- A per-user installer (`linux/packaging/install-user.sh`) and the `remotex-host.service`
+  user service.
+- Isolated end-to-end and panel tests that run on Xvfb (`tests/linux/test_x11_*.py`).
+
+### Security
+- Tailscale mode accepts only the host owner's account, plus any allowlisted accounts.
+- Proxied requests must come from `tailscaled`, and local trust is limited to the
+  host's own user.
+- Anti-framing headers on the viewer.
+- Access tokens come from the CSPRNG only.
+- The troubleshooting prompt no longer tells AI agents to follow a remote `SKILL.md`.
+- No firewall changes.
+- CI actions are pinned to commit SHAs.
+
+### Changed
+- Renamed from TailRemote to RemoteX. Settings now live in `~/.config/remotex`.
+- The upstream release, Windows build and auto-close-PR workflows are replaced by one
+  CI workflow, which covers the Xorg build, the Wayland build, the web viewer and TailRTC.
+
+---
+
+The entries below are upstream TailRemote's changelog.
+
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 

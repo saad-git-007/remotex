@@ -1,0 +1,33 @@
+RemoteX
+Copyright (C) 2026 saad-git-007
+
+RemoteX is a modified version of TailRemote
+(https://github.com/LewisOrton/tailremote), created by Lewis Orton and licensed
+under the GNU Affero General Public License, version 3. RemoteX is distributed
+under the same license; see LICENSE.
+
+Modification notice (AGPL-3.0, section 5(a))
+--------------------------------------------
+This work was modified from TailRemote v2.1.0 starting in December 2026.
+
+The main changes:
+  - A native Xorg backend for the Linux host: screen capture, input, clipboard
+    and the host panel (linux/src/x11, linux/src/capture/tr_capture_x11.c,
+    linux/src/tr_input_x11.c, linux/src/tr_clipboard_x11.c,
+    linux/src/panel/tr_panel_x11.c, linux/src/tr_x11_stubs.c).
+  - Security hardening of the Linux host:
+      - owner-only Tailscale access;
+      - socket-owner checks for proxied and local requests;
+      - anti-framing headers;
+      - CSPRNG-only tokens;
+      - removal of remote agent instructions.
+  - The terminal QR command and the encoder GPU / codec settings.
+  - A per-user installer and systemd user service.
+  - Renaming of user-visible strings from TailRemote to RemoteX.
+  - Isolated end-to-end tests, and CI with pinned actions.
+
+Changed lines in existing files carry a "RemoteX:" comment. The full history of
+both projects is in the git log: commits by Lewis Orton are upstream TailRemote,
+later commits are RemoteX.
+
+Third-party components keep their own licenses; see THIRD_PARTY_LICENSES.md.
