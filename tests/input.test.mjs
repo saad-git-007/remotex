@@ -683,3 +683,85 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
     ]);
   }
 });
+
+// RemoteX: Cmd on a Mac or iPad keyboard is sent as Ctrl to hosts that aren't Macs.
+function cmdHarness(platform, appleKeyboard = true, extra = {}) {
+  return createStageHarness({ appleKeyboard, getHost: () => ({ platform }), ...extra });
+}
+const keys = (sent) => sent.filter((e) => e.type === 'key').map((e) => [e.action, e.code, e.modifiers]);
+
+test('Apple keyboard: Cmd+C reaches a Linux host as Ctrl+C', () => {
+  const { sent, dispatchKey } = cmdHarness('linux');
+  dispatchKey('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true });
+  dispatchKey('keydown', { code: 'KeyC', key: 'c', metaKey: true });
+  dispatchKey('keyup', { code: 'KeyC', key: 'c', metaKey: true });
+  dispatchKey('keyup', { code: 'MetaLeft', key: 'Meta' });
+  assert.deepEqual(keys(sent), [
+    ['down', 'ControlLeft', 2],
+    ['down', 'KeyC', 2],
+    ['up', 'KeyC', 2],
+    ['up', 'ControlLeft', 0],
+  ]);
+});
+
+test('Apple keyboard: right Cmd maps to right Ctrl, and Cmd+click is a Ctrl+click', () => {
+  const { sent, dispatchKey, dispatchStage } = cmdHarness('windows');
+  dispatchKey('keydown', { code: 'MetaRight', key: 'Meta', metaKey: true });
+  dispatchKey('keyup', { code: 'MetaRight', key: 'Meta' });
+  assert.deepEqual(keys(sent), [['down', 'ControlRight', 2], ['up', 'ControlRight', 0]]);
+  sent.length = 0;
+  dispatchStage('mousedown', { metaKey: true });
+  const ptr = sent.find((e) => e.type === 'pointer' && e.action === 'down');
+  assert.ok(ptr, 'pointer down was sent');
+  assert.equal(ptr.modifiers & 8, 0);
+  assert.equal(ptr.modifiers & 2, 2);
+});
+
+test('Apple keyboard on a Mac host keeps Cmd as Cmd', () => {
+  const { sent, dispatchKey } = cmdHarness('macos');
+  dispatchKey('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true });
+  dispatchKey('keydown', { code: 'KeyC', key: 'c', metaKey: true });
+  assert.deepEqual(keys(sent), [['down', 'MetaLeft', 8], ['down', 'KeyC', 8]]);
+});
+
+test('Other keyboards keep the Meta (Super/Windows) key', () => {
+  const { sent, dispatchKey } = cmdHarness('linux', false);
+  dispatchKey('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true });
+  dispatchKey('keyup', { code: 'MetaLeft', key: 'Meta' });
+  assert.deepEqual(keys(sent), [['down', 'MetaLeft', 8], ['up', 'MetaLeft', 0]]);
+});
+
+test('Apple keyboard: Control and Cmd held together act as one Ctrl on the host', () => {
+  const { sent, dispatchKey } = cmdHarness('linux');
+  dispatchKey('keydown', { code: 'ControlLeft', key: 'Control', ctrlKey: true });
+  dispatchKey('keydown', { code: 'MetaLeft', key: 'Meta', ctrlKey: true, metaKey: true });
+  dispatchKey('keyup', { code: 'MetaLeft', key: 'Meta', ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyZ', key: 'z', ctrlKey: true });
+  dispatchKey('keyup', { code: 'KeyZ', key: 'z', ctrlKey: true });
+  dispatchKey('keyup', { code: 'ControlLeft', key: 'Control' });
+  assert.deepEqual(keys(sent), [
+    ['down', 'ControlLeft', 2],
+    ['down', 'KeyZ', 2],
+    ['up', 'KeyZ', 2],
+    ['up', 'ControlLeft', 0],
+  ]);
+});
+
+test('Apple keyboard: Cmd+V syncs the clipboard and pastes with Ctrl+V', async () => {
+  let pasteSynced = 0;
+  const { sent, dispatchKey } = cmdHarness('linux', true, {
+    onBeforePaste: async () => { pasteSynced++; return true; },
+  });
+  dispatchKey('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true });
+  dispatchKey('keydown', { code: 'KeyV', key: 'v', metaKey: true });
+  await new Promise((r) => setTimeout(r, 110));
+  dispatchKey('keyup', { code: 'KeyV', key: 'v', metaKey: true });
+  dispatchKey('keyup', { code: 'MetaLeft', key: 'Meta' });
+  assert.equal(pasteSynced, 1);
+  assert.deepEqual(keys(sent), [
+    ['down', 'ControlLeft', 2],
+    ['down', 'KeyV', 2],
+    ['up', 'KeyV', 2],
+    ['up', 'ControlLeft', 0],
+  ]);
+});
