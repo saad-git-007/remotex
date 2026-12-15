@@ -15,6 +15,9 @@ The main changes:
     and the host panel (linux/src/x11, linux/src/capture/tr_capture_x11.c,
     linux/src/tr_input_x11.c, linux/src/tr_clipboard_x11.c,
     linux/src/panel/tr_panel_x11.c, linux/src/tr_x11_stubs.c).
+  - Phone text input on the Linux host (Unicode typing through XTEST, IME and
+    paste), desktop-to-phone clipboard push (linux/src/tr_clipboard_watch*.c),
+    and a revised special-keys bar in the phone viewer.
   - Security hardening of the Linux host:
       - owner-only Tailscale access;
       - socket-owner checks for proxied and local requests;
@@ -26,8 +29,9 @@ The main changes:
   - Renaming of user-visible strings from TailRemote to RemoteX.
   - Isolated end-to-end tests, and CI with pinned actions.
 
-Changed lines in existing files carry a "RemoteX:" comment. The full history of
-both projects is in the git log: commits by Lewis Orton are upstream TailRemote,
-later commits are RemoteX.
+Changed lines in existing files carry a "RemoteX:" comment. The first commit in
+this repository imports TailRemote v2.1.0 unchanged (upstream commit 4535e56);
+every later commit is a RemoteX change. TailRemote's own history is at
+https://github.com/LewisOrton/tailremote.
 
 Third-party components keep their own licenses; see THIRD_PARTY_LICENSES.md.

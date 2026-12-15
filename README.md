@@ -51,7 +51,9 @@ pipeline and the browser viewer. RemoteX would not exist without that work.
 | **Linux desktops** | Hyprland / wlroots Wayland (Omarchy, Arch) | **Xorg**: GNOME, KDE Plasma, Xfce, headless dummy-driver screens. The upstream Wayland backend still builds. |
 | **Screen capture** | Wayland screencopy | MIT-SHM capture driven by XDamage, RandR multi-monitor, XFixes cursor overlay |
 | **Input** | Wayland virtual pointer / keyboard | XTEST (mouse, wheel, keyboard, modifier sync) |
-| **Clipboard** | `wl-clipboard` | `xclip` |
+| **Clipboard** | `wl-clipboard` | `xclip`. Desktop copies are pushed to the viewer as they happen (XFixes), so Ctrl+C on the PC reaches the phone. |
+| **Phone keyboard on Linux hosts** | Text typed or pasted on a phone keyboard is dropped; only Backspace and Enter arrive | Typed, predicted and pasted text arrives as Unicode, including characters missing from the desktop's layout, with Caps Lock and held modifiers handled |
+| **Phone special-keys bar (Linux hosts)** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Shift, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | Native X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
 | **Who can connect over Tailscale** | Any device on the tailnet | Only the Tailscale account that owns the host, plus an optional allowlist |
 | **Proxy trust** | Any local process could pose as `tailscale serve` by setting `X-Forwarded-For` | Only connections owned by `tailscaled` (root) count as proxied |
@@ -88,6 +90,8 @@ From TailRemote:
 Added by RemoteX:
 
 - The Xorg capture, input, clipboard and panel backend.
+- Phone typing and paste on the Linux host, desktop-to-phone copy, and a key bar with
+  Ctrl+C, Ctrl+V, Ctrl+Shift+V and Shift+←.
 - `remotex qr` prints a QR code in the terminal.
 - Owner-only Tailscale access and the other [security](#security) changes.
 - A per-user systemd service and installer.
@@ -257,6 +261,7 @@ ctest --test-dir linux/build --output-on-failure
 # End-to-end tests on a private Xvfb display; the real desktop is never touched
 python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 11 checks
 python3 tests/linux/test_x11_panel.py --bin linux/build/remotex   # panel, QR, 3,000-step fuzz
+python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex  # Android Chrome emulation, 10 checks
 
 # Upstream web viewer tests (Node 22; set CHROME=/path/to/chrome if it is not found)
 node --test tests/*.test.mjs && python3 tests/web_smoke.py
@@ -270,6 +275,12 @@ headless Chromium as the viewer. It then checks:
 - clipboard sync in both directions, file upload and the CLI;
 - the security guarantees above;
 - that the `remotex qr` output decodes back to the viewer URL.
+
+The phone test emulates Chrome on Android (touch, mobile viewport, IME input) against a
+Tk text box on its own Xvfb display. It checks soft-keyboard typing with non-US
+characters, predictive-text commits, pasted multi-line text, the key bar, copy to and
+paste from the phone clipboard, sticky Ctrl, Caps Lock, and that the keyboard map is
+back to its original state after the host exits.
 
 It needs `Xvfb`, `xev`, `xclock`, `xclip`, Playwright with Chromium, and OpenCV. A real
 VA-API or NVENC GPU is also required, which is why CI runs the build and unit tests only.

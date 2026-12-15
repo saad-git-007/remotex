@@ -1,5 +1,26 @@
 # Changelog
 
+## RemoteX 2.1.0-rx2 (2026-12-14)
+
+### Fixed
+- Typing and pasting from a phone keyboard (Android Chrome) did nothing on the Linux
+  host; only Backspace and Enter arrived. The host now types the viewer's text messages
+  through XTEST: Unicode, IME commits and pasted text, with characters missing from the
+  desktop layout typed through a temporarily borrowed keycode that is restored after.
+  Held modifiers are lifted while typing and Caps Lock is cleared and restored, so the
+  text arrives exactly as written.
+- Ctrl+C on the desktop never reached the phone: the Linux host now watches the
+  CLIPBOARD selection (XFixes) and pushes changes to connected viewers, like the
+  Windows and macOS hosts.
+
+### Changed
+- Phone special-keys bar on Linux hosts: Super and Alt removed; Ctrl+C, Ctrl+V,
+  Ctrl+Shift+V (syncs the phone clipboard first) and Shift+← added. Labels size to fit
+  on 360 px screens.
+
+### Added
+- `tests/linux/test_x11_mobile.py`: an Android Chrome emulation test (10 checks).
+
 ## RemoteX 2.1.0-rx1 (2026-12-14)
 
 First RemoteX release, based on TailRemote v2.1.0.
