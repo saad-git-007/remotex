@@ -208,6 +208,30 @@ static int srtp_ctr_crypt_inplace(srtp_aes_ctx_t *aes,
 #endif
 }
 
+#if defined(TAILRTC_CRYPTO_OPENSSL)
+/* RemoteX: compute HMAC-SHA1 on a copy of the keyed context. The context made by
+ * srtp_dir_setup() is never updated or finalized, so it stays a clean template.
+ * Re-arming one context with EVP_MAC_init(ctx, NULL, 0, NULL) gives wrong tags
+ * on OpenSSL 3.0.2 (Ubuntu 22.04), so every SRTP packet after the first failed
+ * authentication in the browser and no video arrived. */
+static int srtp_hmac_sha1(const srtp_hmac_ctx_t *tmpl,
+                          const uint8_t *a, size_t a_len,
+                          const uint8_t *b, size_t b_len,
+                          uint8_t digest[20])
+{
+    if (*tmpl == NULL) return -1;
+    EVP_MAC_CTX *c = EVP_MAC_CTX_dup(*tmpl);
+    size_t digest_len = 0u;
+    int ok = (c != NULL) &&
+             EVP_MAC_update(c, a, a_len) == 1 &&
+             (b_len == 0u || EVP_MAC_update(c, b, b_len) == 1) &&
+             EVP_MAC_final(c, digest, &digest_len, 20u) == 1 &&
+             digest_len == 20u;
+    EVP_MAC_CTX_free(c);
+    return ok ? 0 : -1;
+}
+#endif
+
 static int srtp_compute_rtp_tag(srtp_hmac_ctx_t *hmac,
                                 const uint8_t *pkt,
                                 size_t auth_len,
@@ -219,13 +243,7 @@ static int srtp_compute_rtp_tag(srtp_hmac_ctx_t *hmac,
     write_be32(roc_be, roc);
 
 #if defined(TAILRTC_CRYPTO_OPENSSL)
-    size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_update(*hmac, roc_be, sizeof(roc_be)) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
-             digest_len == sizeof(digest);
+    int ok = srtp_hmac_sha1(hmac, pkt, auth_len, roc_be, sizeof(roc_be), digest) == 0;
     if (ok) {
         memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
     }
@@ -257,12 +275,7 @@ static int srtp_compute_rtcp_tag(srtp_hmac_ctx_t *hmac,
 {
     uint8_t digest[20];
 #if defined(TAILRTC_CRYPTO_OPENSSL)
-    size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
-             digest_len == sizeof(digest);
+    int ok = srtp_hmac_sha1(hmac, pkt, auth_len, NULL, 0u, digest) == 0;
     if (ok) {
         memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
     }
