@@ -49,6 +49,13 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);
 void tr_input_release_all(tr_input_t *in);
 
+/*
+ * RemoteX: type UTF-8 text as keystrokes (phone soft keyboards, IME commits and
+ * text pasted into the viewer's keyboard field). Modifiers held by the viewer are
+ * lifted while typing, so text never triggers shortcuts.
+ */
+void tr_input_type_text(tr_input_t *in, const char *utf8);
+
 /* Keep Hyprland / hypridle awake while a viewer session is active. */
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active);
 

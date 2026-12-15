@@ -29,8 +29,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
 
 /* Linux evdev keycodes for modifiers */
 enum {
@@ -49,6 +52,8 @@ enum {
 #define TR_WHEEL_PIXELS_PER_CLICK 40.0
 #define TR_WHEEL_MAX_CLICKS 20
 #define TR_MONITOR_REFRESH_MS 2000
+/* Spare keycodes borrowed for characters the current layout cannot type. */
+#define TR_SCRATCH_SLOTS 8
 
 struct tr_input {
     pthread_mutex_t lock;
@@ -67,6 +72,14 @@ struct tr_input {
     double wheel_acc_y;
 
     pid_t inhibit_pid;
+
+    bool xkb_ok;
+    struct {
+        KeyCode kc;
+        KeySym ks;       /* NoSymbol = slot free */
+        uint64_t used;   /* LRU stamp */
+    } scratch[TR_SCRATCH_SLOTS];
+    uint64_t scratch_clock;
 };
 
 static int64_t now_ms(void) {
@@ -139,6 +152,8 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         }
         /* Keep injecting even if another client holds a server grab. */
         if (in->xtest_ok) XTestGrabControl(in->dpy, True);
+        int xkb_op = 0, xkb_ev = 0, xkb_err = 0, xkb_maj = XkbMajorVersion, xkb_min = XkbMinorVersion;
+        in->xkb_ok = XkbQueryExtension(in->dpy, &xkb_op, &xkb_ev, &xkb_err, &xkb_maj, &xkb_min) ? true : false;
         refresh_monitor_locked(in, true);
     } else {
         fprintf(stderr, "[input] cannot open X display: remote input disabled\n");
@@ -178,11 +193,14 @@ static void stop_inhibit_locked(struct tr_input *in) {
     }
 }
 
+static void scratch_restore_locked(struct tr_input *in);
+
 void tr_input_destroy(tr_input_t *in) {
     if (!in) return;
     tr_input_release_all(in);
     pthread_mutex_lock(&in->lock);
     stop_inhibit_locked(in);
+    scratch_restore_locked(in);
     if (in->dpy) {
         if (in->xtest_ok) XTestGrabControl(in->dpy, False);
         XCloseDisplay(in->dpy);
@@ -319,6 +337,254 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         }
         XFlush(in->dpy);
     }
+    pthread_mutex_unlock(&in->lock);
+}
+
+/* ---- Text typing (RemoteX) ---------------------------------------------- */
+
+typedef struct {
+    KeySym *map;
+    int per;          /* keysyms per keycode */
+    int min_kc;
+    int max_kc;
+    int col0;         /* first core-map column of the active XKB group */
+    bool caps;
+    KeyCode shift_kc;
+} kbmap_t;
+
+static KeySym codepoint_to_keysym(uint32_t cp) {
+    switch (cp) {
+    case '\n':
+    case '\r': return XK_Return;
+    case '\t': return XK_Tab;
+    case '\b': return XK_BackSpace;
+    default: break;
+    }
+    if (cp < 0x20 || cp == 0x7F || (cp >= 0x80 && cp < 0xA0) || cp == 0xFFFD) return NoSymbol;
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return NoSymbol;
+    if (cp < 0x100) return (KeySym)cp;        /* Latin-1 keysyms equal code points */
+    return (KeySym)(0x01000000UL | cp);        /* Unicode keysym */
+}
+
+static KeySym map_at(const kbmap_t *m, int kc, int col) {
+    if (kc < m->min_kc || kc > m->max_kc || col < 0 || col >= m->per) return NoSymbol;
+    return m->map[(size_t)(kc - m->min_kc) * (size_t)m->per + (size_t)col];
+}
+
+static bool kbmap_load(struct tr_input *in, kbmap_t *m) {
+    memset(m, 0, sizeof(*m));
+    XDisplayKeycodes(in->dpy, &m->min_kc, &m->max_kc);
+    if (m->max_kc < m->min_kc) return false;
+    m->map = XGetKeyboardMapping(in->dpy, (KeyCode)m->min_kc, m->max_kc - m->min_kc + 1, &m->per);
+    if (!m->map || m->per <= 0) return false;
+    int group = 0;
+    if (in->xkb_ok) {
+        XkbStateRec st;
+        if (XkbGetState(in->dpy, XkbUseCoreKbd, &st) == Success) {
+            group = st.group;
+            m->caps = (st.locked_mods & LockMask) != 0;
+        }
+    }
+    /* Core map columns: G1L1 G1L2 G2L1 G2L2 ...; groups 3+ fall back to group 1. */
+    m->col0 = (group == 1 && m->per >= 4) ? 2 : 0;
+    m->shift_kc = XKeysymToKeycode(in->dpy, XK_Shift_L);
+    return true;
+}
+
+/* Find a keycode that types `ks` in the active group; sets *shift for level 2. */
+static KeyCode kbmap_find(const kbmap_t *m, KeySym ks, bool *shift) {
+    for (int lvl = 0; lvl < 2; ++lvl) {
+        for (int kc = m->min_kc; kc <= m->max_kc; ++kc) {
+            KeySym got = map_at(m, kc, m->col0 + lvl);
+            if (got == NoSymbol && lvl == 1) {
+                /* An empty level 2 means "upper case of level 1" for letters. */
+                KeySym lower = NoSymbol, upper = NoSymbol;
+                KeySym base = map_at(m, kc, m->col0);
+                if (base != NoSymbol) XConvertCase(base, &lower, &upper);
+                if (upper != lower && upper == ks) got = ks;
+            }
+            if (got == ks) {
+                *shift = (lvl == 1);
+                return (KeyCode)kc;
+            }
+        }
+    }
+    return 0;
+}
+
+static bool kbmap_keycode_empty(const kbmap_t *m, int kc) {
+    for (int c = 0; c < m->per; ++c) {
+        if (map_at(m, kc, c) != NoSymbol) return false;
+    }
+    return true;
+}
+
+/* Drop cached slots that someone else remapped since we last looked. */
+static void scratch_validate_locked(struct tr_input *in, const kbmap_t *m) {
+    for (int i = 0; i < TR_SCRATCH_SLOTS; ++i) {
+        if (in->scratch[i].ks == NoSymbol) continue;
+        if (map_at(m, in->scratch[i].kc, 0) != in->scratch[i].ks) {
+            in->scratch[i].ks = NoSymbol;
+            in->scratch[i].kc = 0;
+        }
+    }
+}
+
+/*
+ * Borrow a spare keycode for `ks`. Slots stay mapped between calls (no remap
+ * churn while typing); the least recently used one is reused when all are
+ * taken. Remapping a slot that was pressed in this same call waits briefly so
+ * clients have consumed the previous key before its meaning changes.
+ */
+static KeyCode scratch_get_locked(struct tr_input *in, kbmap_t *m, KeySym ks, uint64_t call_start) {
+    int pick = -1;
+    for (int i = 0; i < TR_SCRATCH_SLOTS; ++i) {
+        if (in->scratch[i].ks == ks && in->scratch[i].kc) {
+            in->scratch[i].used = ++in->scratch_clock;
+            return in->scratch[i].kc;
+        }
+    }
+    for (int i = 0; i < TR_SCRATCH_SLOTS && pick < 0; ++i) {
+        if (in->scratch[i].kc) continue;
+        /* Free slot: claim an unused keycode, highest first (least likely to be real keys). */
+        for (int kc = m->max_kc; kc >= m->min_kc; --kc) {
+            bool taken = false;
+            for (int j = 0; j < TR_SCRATCH_SLOTS; ++j) {
+                if (in->scratch[j].kc == kc) taken = true;
+            }
+            if (!taken && kbmap_keycode_empty(m, kc)) {
+                in->scratch[i].kc = (KeyCode)kc;
+                pick = i;
+                break;
+            }
+        }
+        if (pick < 0) break; /* no empty keycodes left */
+    }
+    if (pick < 0) {
+        uint64_t oldest = UINT64_MAX;
+        for (int i = 0; i < TR_SCRATCH_SLOTS; ++i) {
+            if (in->scratch[i].kc && in->scratch[i].used < oldest) {
+                oldest = in->scratch[i].used;
+                pick = i;
+            }
+        }
+        if (pick < 0) return 0;
+        if (in->scratch[pick].used > call_start) {
+            XSync(in->dpy, False);
+            usleep(40000);
+        }
+    }
+    KeyCode kc = in->scratch[pick].kc;
+    KeySym syms[2] = { ks, ks };
+    XChangeKeyboardMapping(in->dpy, kc, 2, syms, 1);
+    XSync(in->dpy, False);
+    /* Keep the local copy in step so later lookups in this call see it. */
+    for (int c = 0; c < m->per; ++c) {
+        m->map[(size_t)(kc - m->min_kc) * (size_t)m->per + (size_t)c] = (c < 2) ? ks : NoSymbol;
+    }
+    in->scratch[pick].ks = ks;
+    in->scratch[pick].used = ++in->scratch_clock;
+    return kc;
+}
+
+static void scratch_restore_locked(struct tr_input *in) {
+    if (!in->dpy || !in->xtest_ok) return;
+    kbmap_t m;
+    if (!kbmap_load(in, &m)) {
+        if (m.map) XFree(m.map);
+        return;
+    }
+    bool changed = false;
+    for (int i = 0; i < TR_SCRATCH_SLOTS; ++i) {
+        if (in->scratch[i].kc && in->scratch[i].ks != NoSymbol &&
+            map_at(&m, in->scratch[i].kc, 0) == in->scratch[i].ks) {
+            KeySym none = NoSymbol;
+            XChangeKeyboardMapping(in->dpy, in->scratch[i].kc, 1, &none, 1);
+            changed = true;
+        }
+        in->scratch[i].kc = 0;
+        in->scratch[i].ks = NoSymbol;
+    }
+    XFree(m.map);
+    if (changed) XSync(in->dpy, False);
+}
+
+void tr_input_type_text(tr_input_t *in, const char *utf8) {
+    if (!in || !utf8 || !utf8[0]) return;
+    pthread_mutex_lock(&in->lock);
+    if (!in->dpy || !in->xtest_ok) {
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
+    kbmap_t m;
+    if (!kbmap_load(in, &m)) {
+        if (m.map) XFree(m.map);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
+    scratch_validate_locked(in, &m);
+
+    /* Lift every modifier the viewer holds so typed text is never a shortcut. */
+    uint32_t lifted[8];
+    size_t lifted_n = 0;
+    release_synth_mods_locked(in);
+    for (size_t i = 0; i < sizeof(k_mods) / sizeof(k_mods[0]); ++i) {
+        uint32_t side[2] = { k_mods[i].left, k_mods[i].right };
+        for (int j = 0; j < 2; ++j) {
+            if (key_get(in->pressed_keys, side[j])) {
+                fake_key_locked(in, side[j], false);
+                lifted[lifted_n++] = side[j];
+            }
+        }
+    }
+
+    /* Caps Lock would also upper-case characters typed through a scratch keycode
+     * (e.g. é -> É), so switch it off while typing and restore it after, like
+     * xdotool --clearmodifiers. Without XKB, flip Shift per letter instead. */
+    bool caps_cleared = false;
+    if (m.caps && in->xkb_ok && XkbLockModifiers(in->dpy, XkbUseCoreKbd, LockMask, 0)) {
+        XSync(in->dpy, False);
+        caps_cleared = true;
+        m.caps = false;
+    }
+
+    uint64_t call_start = in->scratch_clock;
+    size_t typed = 0;
+    const char *p = utf8;
+    for (;;) {
+        uint32_t cp = 0;
+        size_t n = tr_utf8_next(p, &cp);
+        if (n == 0) break;
+        p += n;
+        if (cp == '\r' && *p == '\n') continue; /* CRLF -> one Return */
+        KeySym ks = codepoint_to_keysym(cp);
+        if (ks == NoSymbol) continue;
+
+        bool shift = false;
+        KeyCode kc = kbmap_find(&m, ks, &shift);
+        if (kc) {
+            KeySym lower = NoSymbol, upper = NoSymbol;
+            XConvertCase(ks, &lower, &upper);
+            if (m.caps && lower != upper) shift = !shift; /* Caps Lock flips letter case */
+        } else {
+            kc = scratch_get_locked(in, &m, ks, call_start);
+            shift = false;
+            if (!kc) continue; /* no spare keycode: skip the character */
+        }
+        if (shift && m.shift_kc) XTestFakeKeyEvent(in->dpy, m.shift_kc, True, CurrentTime);
+        XTestFakeKeyEvent(in->dpy, kc, True, CurrentTime);
+        XTestFakeKeyEvent(in->dpy, kc, False, CurrentTime);
+        if (shift && m.shift_kc) XTestFakeKeyEvent(in->dpy, m.shift_kc, False, CurrentTime);
+        if ((++typed & 63u) == 0) XSync(in->dpy, False); /* pace long pastes */
+    }
+
+    if (caps_cleared) {
+        XSync(in->dpy, False);
+        XkbLockModifiers(in->dpy, XkbUseCoreKbd, LockMask, LockMask);
+    }
+    for (size_t i = 0; i < lifted_n; ++i) fake_key_locked(in, lifted[i], true);
+    XSync(in->dpy, False);
+    XFree(m.map);
     pthread_mutex_unlock(&in->lock);
 }
 

@@ -1,4 +1,5 @@
 #include "tr_input_wayland_internal.h"
+#include "tr_input_keycodes.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
     TR_BTN_LEFT   = 0x110,
@@ -592,4 +593,37 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
         }
     }
     pthread_mutex_unlock(&in->lock);
+}
+
+/* RemoteX: ASCII text typing for the Wayland backend (US layout). Characters
+ * outside ASCII are skipped here; the Xorg backend types full Unicode. */
+void tr_input_type_text(tr_input_t *in, const char *utf8) {
+    if (!in || !utf8) {
+        return;
+    }
+    const char *p = utf8;
+    for (;;) {
+        uint32_t cp = 0;
+        size_t n = tr_utf8_next(p, &cp);
+        if (n == 0) {
+            break;
+        }
+        p += n;
+        if (cp == '\r' && *p == '\n') {
+            continue;
+        }
+        const char *code = NULL;
+        bool shift = false;
+        if (!tr_input_ascii_to_dom_code(cp, &code, &shift)) {
+            continue;
+        }
+        if (shift) {
+            tr_input_key(in, "ShiftLeft", true, 0);
+        }
+        tr_input_key(in, code, true, 0);
+        tr_input_key(in, code, false, 0);
+        if (shift) {
+            tr_input_key(in, "ShiftLeft", false, 0);
+        }
+    }
 }

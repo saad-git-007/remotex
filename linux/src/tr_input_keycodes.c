@@ -122,3 +122,81 @@ uint32_t tr_input_dom_code_to_evdev(const char *code) {
     }
     return 0;
 }
+
+size_t tr_utf8_next(const char *s, uint32_t *cp) {
+    const unsigned char *u = (const unsigned char *)s;
+    if (!u || !u[0]) {
+        return 0;
+    }
+    uint32_t c = u[0];
+    size_t n;
+    uint32_t min;
+    if (c < 0x80) {
+        *cp = c;
+        return 1;
+    } else if ((c & 0xE0) == 0xC0) {
+        n = 2; c &= 0x1F; min = 0x80;
+    } else if ((c & 0xF0) == 0xE0) {
+        n = 3; c &= 0x0F; min = 0x800;
+    } else if ((c & 0xF8) == 0xF0) {
+        n = 4; c &= 0x07; min = 0x10000;
+    } else {
+        *cp = 0xFFFD;
+        return 1;
+    }
+    for (size_t i = 1; i < n; ++i) {
+        if ((u[i] & 0xC0) != 0x80) {
+            *cp = 0xFFFD;
+            return 1;
+        }
+        c = (c << 6) | (u[i] & 0x3F);
+    }
+    if (c < min || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) {
+        *cp = 0xFFFD;
+        return n;
+    }
+    *cp = c;
+    return n;
+}
+
+bool tr_input_ascii_to_dom_code(uint32_t cp, const char **code, bool *shift) {
+    static const char *const letters[26] = {
+        "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI",
+        "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR",
+        "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
+    };
+    static const char *const digits[10] = {
+        "Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
+        "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+    };
+    static const char shifted_digits[] = ")!@#$%^&*(";
+    static const struct { char plain; char shifted; const char *code; } punct[] = {
+        {'-', '_', "Minus"}, {'=', '+', "Equal"}, {'[', '{', "BracketLeft"},
+        {']', '}', "BracketRight"}, {'\\', '|', "Backslash"}, {';', ':', "Semicolon"},
+        {'\'', '"', "Quote"}, {'`', '~', "Backquote"}, {',', '<', "Comma"},
+        {'.', '>', "Period"}, {'/', '?', "Slash"},
+    };
+    *shift = false;
+    if (cp >= 'a' && cp <= 'z') { *code = letters[cp - 'a']; return true; }
+    if (cp >= 'A' && cp <= 'Z') { *code = letters[cp - 'A']; *shift = true; return true; }
+    if (cp >= '0' && cp <= '9') { *code = digits[cp - '0']; return true; }
+    if (cp == ' ') { *code = "Space"; return true; }
+    if (cp == '\n' || cp == '\r') { *code = "Enter"; return true; }
+    if (cp == '\t') { *code = "Tab"; return true; }
+    for (size_t i = 0; i < 10; ++i) {
+        if ((uint32_t)(unsigned char)shifted_digits[i] == cp) {
+            *code = digits[i];
+            *shift = true;
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof(punct) / sizeof(punct[0]); ++i) {
+        if ((uint32_t)(unsigned char)punct[i].plain == cp) { *code = punct[i].code; return true; }
+        if ((uint32_t)(unsigned char)punct[i].shifted == cp) {
+            *code = punct[i].code;
+            *shift = true;
+            return true;
+        }
+    }
+    return false;
+}

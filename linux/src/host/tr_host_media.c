@@ -226,6 +226,16 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
         }
+    } else if (strcmp(type, "text") == 0 && in) {
+        /*
+         * RemoteX: phone soft keyboards, IME commits and text pasted into the
+         * viewer's keyboard field arrive as text, not key codes (upstream's
+         * Linux host ignored these; its macOS/Windows hosts type them).
+         */
+        const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
+        if (text[0] && strlen(text) <= 8192) {
+            tr_input_type_text(in, text);
+        }
     }
     tr_json_free(root);
 }
