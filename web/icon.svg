@@ -1,17 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<!-- RemoteX icon: two chevrons, this device (white) and the remote desktop (cyan), meet to form an X. -->
+<!-- RemoteX icon: a computer window whose screen shows an X made of two chevrons,
+     this device (white) and the remote desktop (coral), meeting in the middle. -->
 <defs>
-<linearGradient id="tile" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="#5146EA"/><stop offset=".55" stop-color="#2B2497"/><stop offset="1" stop-color="#120E45"/></linearGradient>
-<radialGradient id="glow" cx=".2" cy=".08" r=".7"><stop offset="0" stop-color="#8F87FF" stop-opacity=".42"/><stop offset="1" stop-color="#8F87FF" stop-opacity="0"/></radialGradient>
-<linearGradient id="white" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E4E8FF"/></linearGradient>
-<linearGradient id="cyan" x2="0" y2="1"><stop offset="0" stop-color="#6AF4FF"/><stop offset="1" stop-color="#16BCD6"/></linearGradient>
-<filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feOffset dy="9"/><feComponentTransfer><feFuncA type="linear" slope=".4"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<linearGradient id="tile" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="#C21A35"/><stop offset=".5" stop-color="#7E0E22"/><stop offset="1" stop-color="#2E0610"/></linearGradient>
+<radialGradient id="glow" cx=".2" cy=".08" r=".7"><stop offset="0" stop-color="#FF6B7D" stop-opacity=".38"/><stop offset="1" stop-color="#FF6B7D" stop-opacity="0"/></radialGradient>
+<linearGradient id="frame" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3E6E9"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2=".6" y2="1"><stop offset="0" stop-color="#5A0B1A"/><stop offset="1" stop-color="#2A040C"/></linearGradient>
+<linearGradient id="white" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3E6E9"/></linearGradient>
+<linearGradient id="coral" x2="0" y2="1"><stop offset="0" stop-color="#FF9AA6"/><stop offset="1" stop-color="#FF5470"/></linearGradient>
+<filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feOffset dy="10"/><feComponentTransfer><feFuncA type="linear" slope=".45"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
 <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#tile)"/>
 <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#glow)"/>
 <rect x="33.5" y="33.5" width="445" height="445" rx="102.5" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="3"/>
-<g filter="url(#drop)" fill="none" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
-<path d="M148 152 224 256 148 360" stroke="url(#white)"/>
-<path d="M364 152 288 256 364 360" stroke="url(#cyan)"/>
+<g filter="url(#drop)">
+<rect x="92" y="108" width="328" height="296" rx="40" fill="url(#frame)"/>
+<circle cx="134" cy="142" r="11" fill="#E23A52"/><circle cx="170" cy="142" r="11" fill="#F0A3AE"/><circle cx="206" cy="142" r="11" fill="#F0A3AE"/>
+<rect x="114" y="176" width="284" height="206" rx="22" fill="url(#screen)"/>
+<g fill="none" stroke-width="42" stroke-linecap="round" stroke-linejoin="round">
+<path d="M189 217 235 279 189 341" stroke="url(#white)"/>
+<path d="M323 217 277 279 323 341" stroke="url(#coral)"/>
+</g>
 </g>
 </svg>
