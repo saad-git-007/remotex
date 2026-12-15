@@ -1,0 +1,22 @@
+[Unit]
+Description=RemoteX remote desktop host (Xorg)
+Documentation=https://github.com/LewisOrton/tailremote
+After=graphical-session.target pipewire.service wireplumber.service
+PartOf=graphical-session.target
+# Needs the user's X session (DISPLAY / XAUTHORITY come from the session environment).
+ConditionEnvironment=DISPLAY
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/remotex up --web-dir %h/.local/share/remotex/web
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+# Optional settings, one per line, e.g.
+#   REMOTEX_ALLOWED_LOGINS=other.user@example.com
+#   REMOTEX_VAAPI_DEVICE=/dev/dri/renderD129
+EnvironmentFile=-%h/.config/remotex/env
+
+[Install]
+WantedBy=graphical-session.target

@@ -35,6 +35,7 @@ typedef struct {
     char ipv6[64];          /* Primary Tailscale IPv6 (fd7a:...) */
     char authority[280];    /* "<dns>:7443" */
     char url[300];          /* "https://<dns>:7443" */
+    char owner_login[256];  /* RemoteX: login name of the user that owns this node */
     char error[256];
     tr_ts_peer_t peers[TR_TS_MAX_PEERS];
     size_t peer_count;

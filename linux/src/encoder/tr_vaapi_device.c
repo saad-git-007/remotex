@@ -286,7 +286,23 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
         num_candidates = 3;
     }
 
-    for (int idx = 128; idx <= 135; idx++) {
+    /*
+     * RemoteX: REMOTEX_VAAPI_DEVICE pins the encoder to one render node
+     * ("/dev/dri/renderD129" or "129"), e.g. to prefer a faster dGPU over an iGPU.
+     */
+    int idx_first = 128;
+    int idx_last = 135;
+    const char *pin = getenv("REMOTEX_VAAPI_DEVICE");
+    if (pin && pin[0]) {
+        const char *num = strstr(pin, "renderD");
+        int v = atoi(num ? num + 7 : pin);
+        if (v >= 128 && v <= 191) {
+            idx_first = v;
+            idx_last = v;
+        }
+    }
+
+    for (int idx = idx_first; idx <= idx_last; idx++) {
         if (drm_render_node_is_nvidia(idx)) {
             continue;
         }

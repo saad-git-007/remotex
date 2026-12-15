@@ -431,6 +431,12 @@ static void path_one_corner_rect(const tr_gfx_t *g, cairo_t *cr,
     g->close_path(cr);
 }
 
+static double g_qr_device_scale = 0.0;
+
+void tr_panel_draw_set_device_scale(double scale) {
+    g_qr_device_scale = scale;
+}
+
 void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
                             const uint8_t qr_buf[MINIQR_BUF_LEN], bool qr_valid,
                             bool hovered, const tr_palette_t *pal) {
@@ -450,15 +456,33 @@ void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
     double qx = badge.x + inset;
     double qy = badge.y + inset;
 
+    /*
+     * RemoteX: at low resolution (under 4 device px per module) fractional modules
+     * blur into each other and phones struggle to scan them. Snap each module to a
+     * whole number of device pixels and center the code (the margin becomes quiet zone).
+     */
+    const double ds = g_qr_device_scale;
+    bool crisp = false; /* square finder patterns, no rounding: most reliable to scan */
+    if (ds > 0.0 && m * ds < 4.0) {
+        double m_dev = floor(m * ds);
+        if (m_dev >= 1.0) {
+            crisp = true;
+            m = m_dev / ds;
+            avail = m * (double)n;
+            qx = round((badge.x + (badge.w - avail) * 0.5) * ds) / ds;
+            qy = round((badge.y + (badge.h - avail) * 0.5) * ds) / ds;
+        }
+    }
+
     tr_rgba_t ink = tr_panel_rgba_make(0x14 / 255.0, 0x16 / 255.0, 0x1A / 255.0, 1.0);
     g->save(cr);
     /* Clip all four corners at the finder radius */
-    tr_panel_path_rounded_rect(g, cr, qx, qy, avail, avail, 2.5 * m);
+    tr_panel_path_rounded_rect(g, cr, qx, qy, avail, avail, crisp ? 0.0 : 2.5 * m);
     g->clip(cr);
     tr_panel_set_color(g, cr, ink);
 
     /* Non-finder data modules with 0.16px overlap */
-    double ov = 0.16;
+    double ov = (ds > 0.0 && fabs(m * ds - round(m * ds)) < 1e-6) ? 0.0 : 0.16;
     for (int y = 0; y < n; ++y) {
         for (int x = 0; x < n; ++x) {
             bool is_finder = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
@@ -485,10 +509,12 @@ void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
         int corner = finders[i][2];
 
         g->set_line_width(cr, m);
-        path_one_corner_rect(g, cr, bx + 0.5 * m, by + 0.5 * m, 6.0 * m, 6.0 * m, corner, 2.0 * m);
+        path_one_corner_rect(g, cr, bx + 0.5 * m, by + 0.5 * m, 6.0 * m, 6.0 * m, corner,
+                             crisp ? 0.0 : 2.0 * m);
         g->stroke(cr);
 
-        path_one_corner_rect(g, cr, bx + 2.0 * m, by + 2.0 * m, 3.0 * m, 3.0 * m, corner, 1.0 * m);
+        path_one_corner_rect(g, cr, bx + 2.0 * m, by + 2.0 * m, 3.0 * m, 3.0 * m, corner,
+                             crisp ? 0.0 : 1.0 * m);
         g->fill(cr);
     }
     g->restore(cr);

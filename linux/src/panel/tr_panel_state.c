@@ -68,12 +68,12 @@ void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
 static bool autostart_desktop_path(char *out, size_t cap) {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/autostart/tailremote.desktop", xdg);
+        int n = snprintf(out, cap, "%s/autostart/remotex.desktop", xdg);
         return n > 0 && (size_t)n < cap;
     }
     const char *home = getenv("HOME");
     if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/autostart/tailremote.desktop", home);
+    int n = snprintf(out, cap, "%s/.config/autostart/remotex.desktop", home);
     return n > 0 && (size_t)n < cap;
 }
 
@@ -102,8 +102,8 @@ bool tr_panel_autostart_set_enabled(bool enable) {
     fprintf(fp,
             "[Desktop Entry]\n"
             "Type=Application\n"
-            "Name=TailRemote\n"
-            "Exec=tailremote up\n"
+            "Name=RemoteX\n"
+            "Exec=remotex up\n"
             "X-GNOME-Autostart-enabled=true\n");
     fclose(fp);
     return true;

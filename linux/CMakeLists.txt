@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TailRemoteLinux LANGUAGES C)
+project(RemoteXLinux LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -11,7 +11,19 @@ set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
+# RemoteX: display backend. "x11" = Xorg (XShm/XDamage capture, XTEST input,
+# xclip clipboard, X11 panel); "wayland" = the original Hyprland/wlroots backend.
+set(REMOTEX_BACKEND "x11" CACHE STRING "Display backend: x11 or wayland")
+set_property(CACHE REMOTEX_BACKEND PROPERTY STRINGS x11 wayland)
+if(NOT REMOTEX_BACKEND STREQUAL "x11" AND NOT REMOTEX_BACKEND STREQUAL "wayland")
+  message(FATAL_ERROR "REMOTEX_BACKEND must be x11 or wayland")
+endif()
+message(STATUS "RemoteX display backend: ${REMOTEX_BACKEND}")
+
 find_package(PkgConfig REQUIRED)
+if(REMOTEX_BACKEND STREQUAL "x11")
+  pkg_check_modules(X11_LIBS REQUIRED IMPORTED_TARGET x11 xext xtst xfixes xdamage xrandr)
+endif()
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
@@ -108,9 +120,6 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
-  src/capture/tr_capture_hypr.c
-  src/capture/tr_capture_displays.c
-  src/capture/tr_capture_wayland.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -119,13 +128,7 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
-  src/tr_input_wayland.c
-  src/tr_input_keyboard.c
-  src/tr_clipboard_wayland.c
-  src/tr_wayland_dnd.c
-  src/tr_wayland_dnd_protocol.c
-  src/tr_drop_target_hypr.c
-  src/tr_drop_target_geometry.c
+  src/tr_input_keycodes.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
@@ -136,30 +139,54 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_render.c
   src/panel/tr_panel_actions.c
   src/panel/tr_panel_peer_actions.c
-  src/panel/tr_panel_events.c
-  src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
   ${TR_WL_GENERATED_SRCS}
   ${TR_WL_GENERATED_HDRS}
 )
 
-add_executable(tailremote ${TR_LINUX_SOURCES})
-target_include_directories(tailremote PRIVATE
+if(REMOTEX_BACKEND STREQUAL "x11")
+  list(APPEND TR_LINUX_SOURCES
+    src/x11/tr_x11.c
+    src/capture/tr_capture_x11.c
+    src/tr_input_x11.c
+    src/tr_clipboard_x11.c
+    src/tr_x11_stubs.c
+    src/panel/tr_panel_x11.c
+  )
+else()
+  list(APPEND TR_LINUX_SOURCES
+    src/capture/tr_capture_hypr.c
+    src/capture/tr_capture_displays.c
+    src/capture/tr_capture_wayland.c
+    src/tr_input_wayland.c
+    src/tr_input_keyboard.c
+    src/tr_clipboard_wayland.c
+    src/tr_wayland_dnd.c
+    src/tr_wayland_dnd_protocol.c
+    src/tr_drop_target_hypr.c
+    src/tr_drop_target_geometry.c
+    src/panel/tr_panel_events.c
+    src/panel/tr_panel_wayland.c
+  )
+endif()
+
+add_executable(remotex ${TR_LINUX_SOURCES})
+target_include_directories(remotex PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
+  set(TAILREMOTE_VERSION "2.1.0-rx1")
 endif()
-target_compile_definitions(tailremote PRIVATE
+target_compile_definitions(remotex PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
-target_compile_options(tailremote PRIVATE
+target_compile_options(remotex PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
@@ -167,11 +194,11 @@ target_compile_options(tailremote PRIVATE
 )
 set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
-target_link_options(tailremote PRIVATE
+target_link_options(remotex PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
-target_link_libraries(tailremote PRIVATE
+target_link_libraries(remotex PRIVATE
   tailrtc
   tailopus
   tailhttp
@@ -181,8 +208,12 @@ target_link_libraries(tailremote PRIVATE
   m
 )
 if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+  target_compile_definitions(remotex PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+  target_link_libraries(remotex PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(REMOTEX_BACKEND STREQUAL "x11")
+  target_compile_definitions(remotex PRIVATE REMOTEX_BACKEND_X11=1)
+  target_link_libraries(remotex PRIVATE PkgConfig::X11_LIBS)
 endif()
 
 include(CTest)

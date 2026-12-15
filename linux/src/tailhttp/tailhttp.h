@@ -22,6 +22,7 @@ typedef struct {
     char path[1024];
     char query[1024];
     char peer_ip[64];
+    long peer_uid; /* RemoteX: owning uid of a loopback IPv4 client socket, -1 if unknown */
     tailhttp_header_t headers[TAILHTTP_MAX_HEADERS];
     size_t header_count;
     int64_t content_length;

@@ -203,6 +203,6 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
     }
     printf("Rendered %dx%d (%dx HiDPI) preview -> %s (theme: %s)\n",
            w * scale, h * scale, scale, cfg->render_preview_path,
-           pal.omarchy_detected ? pal.theme_name : "TailRemote Dark");
+           pal.omarchy_detected ? pal.theme_name : "RemoteX Dark");
     return 0;
 }

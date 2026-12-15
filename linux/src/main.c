@@ -5,6 +5,9 @@
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
 #include "tr_tailscale.h"
+#ifdef REMOTEX_BACKEND_X11
+#include "x11/tr_x11.h"
+#endif
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -27,6 +30,14 @@
 #define TAILREMOTE_VERSION "2.0.0"
 #endif
 
+#ifdef REMOTEX_BACKEND_X11
+#define REMOTEX_BACKEND_NAME "Xorg"
+#else
+#define REMOTEX_BACKEND_NAME "Wayland"
+#endif
+
+#include "MiniQr.h"
+
 static volatile sig_atomic_t g_stop = 0;
 
 static void on_signal(int sig) {
@@ -44,11 +55,38 @@ static bool dir_has_index(const char *dir) {
 }
 
 static void resolve_default_web_dir(char *out, size_t cap) {
+    /* RemoteX: prefer the installed copy next to the binary or in ~/.local/share. */
+    char exe[PATH_MAX];
+    ssize_t el = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (el > 0) {
+        exe[el] = '\0';
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = '\0';
+            char cand[PATH_MAX];
+            int n = snprintf(cand, sizeof(cand), "%s/../share/remotex/web", exe);
+            if (n > 0 && (size_t)n < sizeof(cand) && dir_has_index(cand)) {
+                char *rp = realpath(cand, NULL);
+                snprintf(out, cap, "%s", rp ? rp : cand);
+                free(rp);
+                return;
+            }
+        }
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char cand[PATH_MAX];
+        int n = snprintf(cand, sizeof(cand), "%s/.local/share/remotex/web", home);
+        if (n > 0 && (size_t)n < sizeof(cand) && dir_has_index(cand)) {
+            snprintf(out, cap, "%s", cand);
+            return;
+        }
+    }
     const char *candidates[] = {
         "web",
         "../web",
-        "/usr/share/tailremote/web",
-        "/usr/local/share/tailremote/web",
+        "/usr/share/remotex/web",
+        "/usr/local/share/remotex/web",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
         if (dir_has_index(candidates[i])) {
@@ -61,14 +99,15 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "RemoteX %s (Linux %s host, based on TailRemote)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  remotex                     Open the RemoteX panel (or 'up' when no display)\n"
+        "  remotex panel [options]     Open the RemoteX panel (URL, QR code, devices)\n"
+        "  remotex up [options]        Start the RemoteX host server\n"
+        "  remotex qr [--direct]       Print the viewer URL and a scannable QR code\n"
+        "  remotex status              Show Tailscale, display, encoder status\n"
+        "  remotex --version, -v       Print version\n"
+        "  remotex --help, -h          Show this help\n\n"
         "Options for 'panel':\n"
         "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
@@ -78,12 +117,22 @@ static void print_help(void) {
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
         "  --web-dir <DIR>             Path to web/ static assets\n"
+#ifdef REMOTEX_BACKEND_X11
+        "  --headless                  (Wayland builds only; on Xorg use a dummy-driver screen)\n"
+#else
         "  --headless                  Create a headless Hyprland output if no display exists\n"
+#endif
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
-        TAILREMOTE_VERSION);
+        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n\n"
+        "Environment:\n"
+        "  REMOTEX_ALLOWED_LOGINS      Extra Tailscale logins allowed besides the owner (comma list)\n"
+        "  REMOTEX_VAAPI_DEVICE        Pin the encoder GPU, e.g. /dev/dri/renderD129\n"
+        "  REMOTEX_DISABLE_HEVC=1      Offer H.264 only\n\n"
+        "Source: RemoteX is a modified version of TailRemote (AGPL-3.0),\n"
+        "https://github.com/LewisOrton/tailremote\n",
+        TAILREMOTE_VERSION, REMOTEX_BACKEND_NAME);
 }
 
 typedef enum {
@@ -275,10 +324,17 @@ static void print_local_diagnostics(void) {
     }
 
     const char *pw_state = probe_pipewire_state();
+#ifdef REMOTEX_BACKEND_X11
+    const char *x_dpy = getenv("DISPLAY");
+    printf("X11:        DISPLAY=%s\n", (x_dpy && x_dpy[0]) ? x_dpy : "unset");
+    printf("Subsystems: pipewire=%s, xclip=%s\n",
+           pw_state, has_executable_in_path("xclip") ? "ok" : "missing (apt install xclip)");
+#else
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
-    printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
+#endif
+    printf("Logs:       journalctl --user -u remotex-host.service -n 50 --no-pager\n");
 }
 
 static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
@@ -339,6 +395,10 @@ static bool detect_hyprland(void) {
 }
 
 static const char *detect_platform_tag(const tr_jv_t *status_root) {
+#ifdef REMOTEX_BACKEND_X11
+    (void)status_root;
+    return "linux/x11";
+#endif
     if (status_root != NULL) {
         if (tr_jv_is_obj(tr_jv_get(status_root, "omarchy"))) {
             return "linux/omarchy";
@@ -367,11 +427,11 @@ static int cmd_status(int argc, char **argv) {
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *root = query_local_status(port, &qerr);
 
-    printf("TailRemote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
+    printf("RemoteX %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
 
     if (!root) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
-            printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
+            printf("Status:     Not running (start with: systemctl --user start remotex-host.service)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else {
@@ -586,7 +646,7 @@ static int cmd_up(int argc, char **argv) {
 
     tr_host_t *host = tr_host_create(&cfg);
     if (!host) {
-        fprintf(stderr, "Failed to initialize TailRemote host\n");
+        fprintf(stderr, "Failed to initialize RemoteX host\n");
         return 1;
     }
     if (tr_host_start(host) != 0) {
@@ -595,7 +655,7 @@ static int cmd_up(int argc, char **argv) {
         return 1;
     }
 
-    printf("TailRemote %s running\n", TAILREMOTE_VERSION);
+    printf("RemoteX %s running\n", TAILREMOTE_VERSION);
     printf("  Local HTTP: http://%s:%u\n",
            cfg.direct_mode ? "0.0.0.0" : "127.0.0.1",
            (unsigned)tr_host_http_port(host));
@@ -611,7 +671,7 @@ static int cmd_up(int argc, char **argv) {
         nanosleep(&ts, NULL);
     }
 
-    printf("\nShutting down TailRemote...\n");
+    printf("\nShutting down RemoteX...\n");
     tr_host_destroy(host);
     return 0;
 }
@@ -684,16 +744,121 @@ static int cmd_panel(int argc, char **argv) {
     return tr_panel_run(&cfg);
 }
 
+
+/* ---- remotex qr: print the viewer URL as a scannable QR code ---- */
+
+static void print_qr(const char *text) {
+    static uint8_t buf[MINIQR_BUF_LEN];
+    if (!miniqr_encode((const uint8_t *)text, strlen(text), buf)) {
+        printf("(URL too long for a QR code)\n");
+        return;
+    }
+    const int n = miniqr_getSize(buf);
+    const int quiet = 2;
+    const bool color = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
+#define QR_DARK(x, y) ((x) >= 0 && (y) >= 0 && (x) < n && (y) < n && miniqr_getModule(buf, (x), (y)))
+    if (color) {
+        /* Two module rows per text line with half blocks, black on white, any terminal theme. */
+        for (int y = -quiet; y < n + quiet; y += 2) {
+            fputs("\033[30;107m", stdout);
+            for (int x = -quiet; x < n + quiet; ++x) {
+                bool top = QR_DARK(x, y);
+                bool bot = QR_DARK(x, y + 1);
+                fputs(top && bot ? "\u2588" : top ? "\u2580" : bot ? "\u2584" : " ", stdout);
+            }
+            fputs("\033[0m\n", stdout);
+        }
+    } else {
+        for (int y = -quiet; y < n + quiet; ++y) {
+            for (int x = -quiet; x < n + quiet; ++x) {
+                fputs(QR_DARK(x, y) ? "##" : "  ", stdout);
+            }
+            fputc('\n', stdout);
+        }
+    }
+#undef QR_DARK
+}
+
+static int cmd_qr(int argc, char **argv) {
+    uint16_t port = 7442;
+    bool direct = false;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v > 0 && v <= 65535) port = (uint16_t)v;
+        } else if (strcmp(argv[i], "--direct") == 0) {
+            direct = true;
+        }
+    }
+
+    status_query_err_t qerr = STATUS_Q_OK;
+    tr_jv_t *root = query_local_status(port, &qerr);
+    if (!root) {
+        fprintf(stderr, "RemoteX host is not running on 127.0.0.1:%u "
+                        "(start it with: systemctl --user start remotex-host.service)\n", (unsigned)port);
+        return 1;
+    }
+
+    char url[512] = {0};
+    if (direct) {
+        const tr_jv_t *d = tr_jv_get(root, "direct");
+        const char *token = tr_jv_str(tr_jv_get(d, "token"), "");
+        if (!tr_jv_bool(tr_jv_get(d, "enabled"), false) || !token[0]) {
+            fprintf(stderr, "Direct Network (LAN) is off. Turn it on in the RemoteX panel first.\n");
+            tr_json_free(root);
+            return 1;
+        }
+        char ips[8][64];
+        size_t n = tr_tailscale_local_ipv4s(ips, 8);
+        if (n == 0) {
+            fprintf(stderr, "No LAN IPv4 address found.\n");
+            tr_json_free(root);
+            return 1;
+        }
+        snprintf(url, sizeof(url), "http://%s:%lld/?token=%s", ips[0],
+                 (long long)tr_jv_i64(tr_jv_get(d, "port"), 7444), token);
+    } else {
+        snprintf(url, sizeof(url), "%s", tr_jv_str(tr_jv_get(root, "url"), ""));
+        if (!url[0]) {
+            fprintf(stderr, "No Tailscale URL yet (is Tailscale running and serve enabled?).\n");
+            tr_json_free(root);
+            return 1;
+        }
+    }
+    tr_json_free(root);
+
+    print_qr(url);
+    printf("\n%s\n", url);
+    if (direct) {
+        printf("\nLAN only, unencrypted. The token in this code gives full control of this PC:\n"
+               "only scan it on a network you trust, and don't share it.\n");
+    } else {
+        printf("\nOpens only on devices signed in to your tailnet as an allowed user.\n");
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
+#ifdef REMOTEX_BACKEND_X11
+    /* Must precede every other Xlib call: capture, input and panel use X from several threads. */
+    tr_x11_init_threads();
+#endif
     if (argc < 2) {
+#ifdef REMOTEX_BACKEND_X11
+        const char *wl = getenv("DISPLAY");
+#else
         const char *wl = getenv("WAYLAND_DISPLAY");
+#endif
         if (wl && wl[0] != '\0') {
             return cmd_panel(0, NULL);
         }
         return cmd_up(0, NULL);
     }
+    if (strcmp(argv[1], "qr") == 0) {
+        return cmd_qr(argc - 2, argv + 2);
+    }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
+        printf("remotex %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
         return 0;
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

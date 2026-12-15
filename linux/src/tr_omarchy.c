@@ -306,13 +306,13 @@ int tr_omarchy_notify(const char *title, const char *body) {
 
     if (body && body[0] != '\0') {
         const char *argv[] = {
-            "notify-send", "-a", "TailRemote", "--", title, body, NULL
+            "notify-send", "-a", "RemoteX", "--", title, body, NULL
         };
         return tr_proc_spawn_detached(argv, NULL);
     }
 
     const char *argv[] = {
-        "notify-send", "-a", "TailRemote", "--", title, NULL
+        "notify-send", "-a", "RemoteX", "--", title, NULL
     };
     return tr_proc_spawn_detached(argv, NULL);
 }
@@ -343,7 +343,10 @@ bool tr_omarchy_detect_ai_cli(char *out_name, size_t cap) {
 }
 
 pid_t tr_omarchy_copy_text_spawn(const char *text) {
-    if (!text || !*text || !tr_proc_find_in_path("wl-copy")) return -1;
+    /* RemoteX: on Xorg (no WAYLAND_DISPLAY) copy with xclip instead of wl-copy. */
+    const char *wl = getenv("WAYLAND_DISPLAY");
+    const bool use_xclip = !(wl && wl[0]);
+    if (!text || !*text || !tr_proc_find_in_path(use_xclip ? "xclip" : "wl-copy")) return -1;
 
     int mfd = memfd_create("tr-clip", MFD_CLOEXEC);
     if (mfd < 0) return -1;
@@ -385,6 +388,11 @@ pid_t tr_omarchy_copy_text_spawn(const char *text) {
         }
         tr_proc_close_fds_from(3);
 
+        if (use_xclip) {
+            char *xargv[] = { "xclip", "-selection", "clipboard", "-i", "-t", "UTF8_STRING", NULL };
+            execvp(xargv[0], xargv);
+            _exit(127);
+        }
         char *argv[] = { "wl-copy", "--type", "text/plain;charset=utf-8", NULL };
         execvp(argv[0], argv);
         _exit(127);
@@ -577,7 +585,7 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
         char *argv[] = {
             "systemd-inhibit",
             "--what=idle:sleep",
-            "--who=TailRemote",
+            "--who=RemoteX",
             "--why=Active remote desktop session",
             "--mode=block",
             "cat",

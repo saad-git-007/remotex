@@ -156,6 +156,21 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
         }
     }
 
+    /* RemoteX: resolve the owning user's login (Self.UserID -> User[id].LoginName). */
+    if (tr_jv_is_obj(self)) {
+        const tr_jv_t *uid_v = tr_jv_get(self, "UserID");
+        const tr_jv_t *users = tr_jv_get(root, "User");
+        if (tr_jv_is_num(uid_v) && tr_jv_is_obj(users)) {
+            char uid_key[32];
+            snprintf(uid_key, sizeof(uid_key), "%lld", (long long)tr_jv_i64(uid_v, 0));
+            const tr_jv_t *u = tr_jv_get(users, uid_key);
+            if (tr_jv_is_obj(u)) {
+                snprintf(out->owner_login, sizeof(out->owner_login), "%s",
+                         tr_jv_str(tr_jv_get(u, "LoginName"), ""));
+            }
+        }
+    }
+
     const tr_jv_t *peers = tr_jv_get(root, "Peer");
     if (tr_jv_is_obj(peers)) {
         for (size_t i = 0; i < peers->u.obj.count && out->peer_count < TR_TS_MAX_PEERS; ++i) {

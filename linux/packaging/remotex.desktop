@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RemoteX
+Comment=Remote desktop over Tailscale (browser and phone, QR code to connect)
+Exec=remotex panel
+Icon=remotex
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=RemoteX

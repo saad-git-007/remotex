@@ -1,3 +1,8 @@
+#ifdef REMOTEX_BACKEND_X11
+#define TR_PANEL_CLIP_HINT "Install xclip to copy"
+#else
+#define TR_PANEL_CLIP_HINT "Install wl-clipboard to copy"
+#endif
 #include "tr_panel_peer_actions.h"
 enum {
     TR_CLIP_OP_NONE = 0,
@@ -188,7 +193,7 @@ static bool str_contains_ci(const char *hay, const char *needle) {
     return false;
 }
 
-static bool detect_hyprland(void) {
+__attribute__((unused)) static bool detect_hyprland(void) {
     const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
     if (sig && sig[0] != '\0') return true;
 
@@ -223,18 +228,22 @@ static bool detect_hyprland(void) {
 }
 
 static void action_ai_fix(tr_wl_panel_t *p) {
+#ifdef REMOTEX_BACKEND_X11
+    const char *platform_label = "Linux/Xorg (GNOME)";
+#else
     const char *platform_label = p->theme.detected ? "Linux/Omarchy"
                                : detect_hyprland() ? "Linux/Hyprland"
                                                    : "Linux/Wayland";
+#endif
     const char *ts_status = p->state.network_error[0] ? p->state.network_error
                           : p->state.url[0]           ? p->state.url
                                                       : "not connected";
     char prompt[1024];
     snprintf(prompt, sizeof(prompt),
-             "Help me troubleshoot TailRemote on %s (host: %s). "
-             "Status: Tailscale=%s; tailremote host=%s%s%s. "
+             "Help me troubleshoot RemoteX on %s (host: %s). "
+             "Status: Tailscale=%s; remotex host=%s%s%s. "
              "Please help get Tailscale (tailscale up / serve), hardware video encoding "
-             "(NVENC / VA-API), and Hyprland screen capture working cleanly.",
+             "(NVENC / VA-API), and screen capture working cleanly.",
              platform_label,
              p->state.hostname[0] ? p->state.hostname : "linux-host",
              ts_status,
@@ -247,7 +256,7 @@ static void action_ai_fix(tr_wl_panel_t *p) {
     pid_t helper_pid = -1;
     (void)tr_omarchy_launch_ai_fix_async(prompt, cli, sizeof(cli), &copy_pid, &helper_pid);
     if (copy_pid <= 0 && helper_pid <= 0) {
-        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2400);
+        tr_panel_show_toast(p, TR_PANEL_CLIP_HINT, 2400);
         return;
     }
 
@@ -277,7 +286,7 @@ void tr_panel_action_copy_url(tr_wl_panel_t *p) {
     if (pid > 0) {
         panel_track_clip_copy(p, pid, TR_CLIP_OP_SHARE_URL, 0, NULL);
     } else {
-        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
+        tr_panel_show_toast(p, TR_PANEL_CLIP_HINT, 2200);
     }
 }
 
@@ -290,7 +299,7 @@ void tr_panel_action_copy_direct_url(tr_wl_panel_t *p) {
     if (pid > 0) {
         panel_track_clip_copy(p, pid, TR_CLIP_OP_DIRECT_URL, 0, NULL);
     } else {
-        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
+        tr_panel_show_toast(p, TR_PANEL_CLIP_HINT, 2200);
     }
 }
 
@@ -303,7 +312,7 @@ void tr_panel_relayout(tr_wl_panel_t *p) {
 
 static void action_toggle_direct(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "Start TailRemote host to enable Direct Network", 2200);
+        tr_panel_show_toast(p, "Start RemoteX host to enable Direct Network", 2200);
         return;
     }
     p->state.port_editing = false;
@@ -355,7 +364,7 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
         return;
     }
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "RemoteX host is not running", 2000);
         return;
     }
     char payload[48];
@@ -381,7 +390,7 @@ static void action_cycle_direct_addr(tr_wl_panel_t *p) {
 
 static void action_rotate_direct_token(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "RemoteX host is not running", 2000);
         return;
     }
     char err[128] = {0};
@@ -411,7 +420,7 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
     if (pid > 0) {
         panel_track_clip_copy(p, pid, TR_CLIP_OP_PEER_URL, 0, peer->id);
     } else {
-        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
+        tr_panel_show_toast(p, TR_PANEL_CLIP_HINT, 2200);
     }
 }
 
@@ -464,7 +473,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_FOOTER_VERSION: {
         char msg[96];
-        snprintf(msg, sizeof(msg), "TailRemote v%s — Up to date",
+        snprintf(msg, sizeof(msg), "RemoteX v%s",
                  p->state.version[0] ? p->state.version : TAILREMOTE_VERSION);
         tr_panel_show_toast(p, msg, 1800);
         break;

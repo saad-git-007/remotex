@@ -112,7 +112,19 @@ const char *tr_encoder_backend_name(const tr_encoder_t *enc) {
     return enc->ops->backend_name(enc->impl);
 }
 
+/*
+ * RemoteX: REMOTEX_DISABLE_HEVC=1 hides HEVC so viewers negotiate H.264.
+ * Useful when the only HEVC-capable GPU is slower than the H.264 one.
+ */
+static bool hevc_disabled_by_env(void) {
+    const char *v = getenv("REMOTEX_DISABLE_HEVC");
+    return v && v[0] && strcmp(v, "0") != 0;
+}
+
 bool tr_encoder_supports_hevc(void) {
+    if (hevc_disabled_by_env()) {
+        return false;
+    }
     size_t count = sizeof(k_backends) / sizeof(k_backends[0]);
     for (size_t i = 0; i < count; i++) {
         if (k_backends[i]->supports_hevc && k_backends[i]->supports_hevc()) {
@@ -131,14 +143,15 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
 
     if (tr_nvenc_probe(&out->h264, &out->hevc)) {
         out->backend = "nvenc";
-        return;
     }
 #ifdef TAILREMOTE_HAS_VAAPI
-    if (tr_vaapi_probe(&out->h264, &out->hevc, out->vendor, sizeof(out->vendor))) {
+    else if (tr_vaapi_probe(&out->h264, &out->hevc, out->vendor, sizeof(out->vendor))) {
         out->backend = "vaapi";
-        return;
     }
 #endif
+    if (hevc_disabled_by_env()) {
+        out->hevc = false;
+    }
 }
 
 void tr_encoder_destroy(tr_encoder_t *enc) {

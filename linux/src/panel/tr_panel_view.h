@@ -315,6 +315,8 @@ void tr_panel_draw_signal_bars(const tr_gfx_t *g, cairo_t *cr,
                                int active_bars, tr_rgba_t active_col, tr_rgba_t inactive_col);
 void tr_panel_draw_toggle_switch(const tr_gfx_t *g, cairo_t *cr,
                                  tr_rect_t r, bool on, bool hovered, const tr_palette_t *pal);
+/* RemoteX: device pixels per logical pixel; when set, low-res QR modules snap to whole pixels. */
+void tr_panel_draw_set_device_scale(double scale);
 void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
                             const uint8_t qr_buf[MINIQR_BUF_LEN], bool qr_valid,
                             bool hovered, const tr_palette_t *pal);

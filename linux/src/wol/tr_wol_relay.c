@@ -596,7 +596,7 @@ void tr_wol_wake_interfaces_deadline(const tr_lan_iface_t *interfaces, size_t if
     }
     out->http_status = 409;
     snprintf(out->error, sizeof(out->error),
-             "Not on %s and no online TailRemote peer on that LAN is available to relay Wake-on-LAN.",
+             "Not on %s and no online RemoteX/TailRemote peer on that LAN is available to relay Wake-on-LAN.",
              subnets[0] ? subnets : "target LAN");
 }
 

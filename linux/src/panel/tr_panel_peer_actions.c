@@ -221,7 +221,8 @@ void tr_panel_action_peer_click(tr_wl_panel_t *p, int idx) {
     if (peer->online && peer->url[0]) {
         if (now < peer->connecting_until_ms) return;
         peer->connecting_until_ms = now + 2200;
-        launch_peer_url(peer->url);
+        /* RemoteX: fuzz runs click mock peers; never launch a real browser for them. */
+        if (p->cfg.fuzz_steps == 0) launch_peer_url(peer->url);
         p->dirty = true;
     } else if (!peer->online && peer->can_wake) {
         if (now < peer->waking_until_ms || p->wake_thread_active) return;

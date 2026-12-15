@@ -1,4 +1,46 @@
 #include "tailhttp_request_internal.h"
+
+/*
+ * RemoteX: find which local user owns the client end of a loopback TCP
+ * connection by matching it in /proc/net/tcp (local = peer address, remote =
+ * our listening address). Lets the host tell tailscaled (root) and its own
+ * user apart from other local accounts. Returns -1 if not found.
+ */
+static long loopback_ipv4_peer_uid(const struct sockaddr_in *peer, int fd) {
+    struct sockaddr_in self;
+    socklen_t slen = sizeof(self);
+    if (getsockname(fd, (struct sockaddr *)&self, &slen) != 0 || self.sin_family != AF_INET) {
+        return -1;
+    }
+    FILE *f = fopen("/proc/net/tcp", "r");
+    if (!f) return -1;
+    char want_local[32];
+    char want_remote[32];
+    snprintf(want_local, sizeof(want_local), "%08X:%04X",
+             (unsigned)peer->sin_addr.s_addr, (unsigned)ntohs(peer->sin_port));
+    snprintf(want_remote, sizeof(want_remote), "%08X:%04X",
+             (unsigned)self.sin_addr.s_addr, (unsigned)ntohs(self.sin_port));
+    char line[512];
+    long uid = -1;
+    if (!fgets(line, sizeof(line), f)) { /* header */
+        fclose(f);
+        return -1;
+    }
+    while (fgets(line, sizeof(line), f)) {
+        char local[64], remote[64], st[8];
+        unsigned long u = 0;
+        int slot = 0;
+        /* sl local_address rem_address st tx:rx tr:tm retrnsmt uid ... */
+        if (sscanf(line, " %d: %63s %63s %7s %*s %*s %*s %lu", &slot, local, remote, st, &u) == 5 &&
+            strcasecmp(local, want_local) == 0 && strcasecmp(remote, want_remote) == 0) {
+            uid = (long)u;
+            break;
+        }
+    }
+    fclose(f);
+    return uid;
+}
+
 typedef struct {
     char *buf;
     size_t len;
@@ -186,9 +228,13 @@ static void *accept_loop(void *arg) {
                 free(conn);
                 continue;
             }
+            conn->peer_uid = -1;
             if (ss.ss_family == AF_INET) {
                 struct sockaddr_in *s4 = (struct sockaddr_in *)&ss;
                 inet_ntop(AF_INET, &s4->sin_addr, conn->peer_ip, sizeof(conn->peer_ip));
+                if ((ntohl(s4->sin_addr.s_addr) >> 24) == 127) {
+                    conn->peer_uid = loopback_ipv4_peer_uid(s4, cfd);
+                }
             } else if (ss.ss_family == AF_INET6) {
                 struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&ss;
                 inet_ntop(AF_INET6, &s6->sin6_addr, conn->peer_ip, sizeof(conn->peer_ip));

@@ -2,7 +2,9 @@
 #include "tr_settings.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <sys/random.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,11 +71,14 @@ void tr_host_generate_random_hex(char *out, size_t nbytes) {
         }
         close(fd);
     }
-    if (got < nbytes) {
-        uint64_t s = tr_host_now_ms() ^ ((uint64_t)getpid() << 16);
-        for (size_t i = got; i < nbytes; ++i) {
-            s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-            raw[i] = (uint8_t)(s >> 32);
+    while (got < nbytes) {
+        /* RemoteX: never fall back to a predictable generator for access tokens. */
+        ssize_t r = getrandom(raw + got, nbytes - got, 0);
+        if (r > 0) {
+            got += (size_t)r;
+        } else if (r < 0 && errno != EINTR) {
+            fprintf(stderr, "RemoteX: no secure randomness available, refusing to create a token\n");
+            abort();
         }
     }
     static const char hex[] = "0123456789abcdef";
@@ -240,7 +245,7 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
                 if (!was_ready) {
                     char note[384];
                     snprintf(note, sizeof(note), "Listening at %s", fresh.url);
-                    tr_omarchy_notify("TailRemote ready", note);
+                    tr_omarchy_notify("RemoteX ready", note);
                 }
                 return false;
             }
@@ -485,7 +490,7 @@ int tr_host_start(tr_host_t *host) {
 
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
-    tr_omarchy_notify("TailRemote ready", note);
+    tr_omarchy_notify("RemoteX ready", note);
     return 0;
 }
 

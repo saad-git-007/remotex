@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <unistd.h>
 
 #define TR_AUTH_MAX_FAILS            10
 #define TR_AUTH_WINDOW_MS            60000ULL
@@ -39,6 +41,8 @@ void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, boo
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req) {
     if (!host || !req || is_direct_req || host->cfg.direct_mode) return false;
     if (!is_loopback_ip(req->peer_ip)) return false;
+    /* RemoteX: only this user's own processes (panel, CLI) are "local", not other accounts. */
+    if (req->peer_uid < 0 || req->peer_uid != (long)getuid()) return false;
     if (tailhttp_header(req, "X-Forwarded-For") != NULL) return false;
     const char *host_hdr = tailhttp_header(req, "Host");
     if (!host_hdr || !host_hdr[0]) return false;
@@ -46,6 +50,30 @@ bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, 
     char expected_host[64];
     snprintf(expected_host, sizeof(expected_host), "127.0.0.1:%u", (unsigned)bound_port);
     return strcmp(host_hdr, expected_host) == 0;
+}
+
+
+/* RemoteX: is this Tailscale login allowed to use the host? Owner + REMOTEX_ALLOWED_LOGINS. */
+static bool login_list_contains(const char *list, const char *login) {
+    if (!list || !login || !login[0]) return false;
+    size_t llen = strlen(login);
+    const char *p = list;
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        const char *e = p;
+        while (*e && *e != ',') e++;
+        const char *t = e;
+        while (t > p && (t[-1] == ' ' || t[-1] == '\t')) t--;
+        if ((size_t)(t - p) == llen && strncasecmp(p, login, llen) == 0) return true;
+        p = e;
+    }
+    return false;
+}
+
+static bool tailscale_login_allowed(const char *login, const char *owner_login) {
+    if (!login || !login[0]) return false; /* tagged devices carry no user identity */
+    if (owner_login && owner_login[0] && strcasecmp(login, owner_login) == 0) return true;
+    return login_list_contains(getenv("REMOTEX_ALLOWED_LOGINS"), login);
 }
 
 static bool is_tailnet_ip(const char *ip) {
@@ -321,18 +349,36 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
             return;
         }
+        /*
+         * RemoteX: a proxied request must come from tailscaled itself (root), not from
+         * another local process forging X-Forwarded-For, and must carry the Tailscale
+         * identity of an allowed user (tailscale serve adds Tailscale-User-Login).
+         */
+        if (req->peer_uid != 0) {
+            tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
+            return;
+        }
         bool allowed = false;
+        bool identity_ok = false;
+        const char *login = tailhttp_header(req, "Tailscale-User-Login");
         pthread_mutex_lock(&host->mu);
         if (strncmp(host->ts.url, "https://", 8) == 0 && host->ts.url[8] != '\0') {
             const char *ts_authority = host->ts.url + 8;
             if (strcmp(host_hdr, ts_authority) == 0 && is_tailnet_ip(caller_ip)) {
                 snprintf(expected_origin, sizeof(expected_origin), "%s", host->ts.url);
                 allowed = true;
+                identity_ok = tailscale_login_allowed(login, host->ts.owner_login);
             }
         }
         pthread_mutex_unlock(&host->mu);
         if (!allowed) {
             tailhttp_send_error(conn, 403, "Unknown host.", NULL, false);
+            return;
+        }
+        if (!identity_ok) {
+            tailhttp_send_error(conn, 403,
+                                "This RemoteX host only accepts its owner's Tailscale account.",
+                                NULL, false);
             return;
         }
     }
@@ -342,7 +388,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         strcmp(req->method, "PUT") == 0 || strcmp(req->method, "PATCH") == 0) {
         const char *origin = tailhttp_header(req, "Origin");
         if (!tailhttp_origin_matches(origin, expected_origin)) {
-            tailhttp_send_error(conn, 403, "Open this action from TailRemote.", NULL, false);
+            tailhttp_send_error(conn, 403, "Open this action from RemoteX.", NULL, false);
             return;
         }
     }
@@ -363,10 +409,12 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             pthread_mutex_unlock(&host->mu);
             if (tailhttp_const_time_eq(qtok, cur_tok)) {
                 auth_clear_failures(host, req->peer_ip);
-                char cookie_hdr[256];
+                char cookie_hdr[384];
                 snprintf(cookie_hdr, sizeof(cookie_hdr),
                          "Cache-Control: no-store\r\n"
                          "Referrer-Policy: no-referrer\r\n"
+                         "X-Frame-Options: DENY\r\n"
+                         "Content-Security-Policy: frame-ancestors 'none'\r\n"
                          "Set-Cookie: tr_auth=%s; HttpOnly; SameSite=Strict; Path=/\r\n",
                          cur_tok);
                 tr_host_handle_index_html(host, conn, req, is_direct_req, true, cookie_hdr);

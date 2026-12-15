@@ -8,6 +8,7 @@
 struct tailhttp_conn {
     int fd;
     char peer_ip[64];
+    long peer_uid; /* RemoteX: owning uid of a loopback IPv4 client socket, -1 if unknown */
     uint8_t *rx_buf;
     size_t rx_len;
     size_t rx_pos;
