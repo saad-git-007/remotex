@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -25,32 +26,24 @@ static uint64_t monotonic_ms(void) {
 }
 
 static bool random_hex(char *out, size_t bytes_count) {
+    /* RemoteX: download and upload tokens come from the kernel CSPRNG only. Upstream
+     * fell back to a clock/PID-seeded generator if /dev/urandom failed; now the
+     * caller gets an error instead of a guessable token. */
     uint8_t raw[32];
-    if (bytes_count > sizeof(raw)) bytes_count = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd >= 0) {
-        size_t got = 0;
-        while (got < bytes_count) {
-            ssize_t r = read(fd, raw + got, bytes_count - got);
-            if (r <= 0) break;
+    if (bytes_count == 0 || bytes_count > sizeof(raw)) return false;
+    size_t got = 0;
+    while (got < bytes_count) {
+        ssize_t r = getrandom(raw + got, bytes_count - got, 0);
+        if (r > 0 && (size_t)r <= bytes_count - got) {
             got += (size_t)r;
-        }
-        close(fd);
-        if (got == bytes_count) {
-            static const char hex[] = "0123456789abcdef";
-            for (size_t i = 0; i < bytes_count; ++i) {
-                out[i * 2]     = hex[raw[i] >> 4];
-                out[i * 2 + 1] = hex[raw[i] & 0xF];
-            }
-            out[bytes_count * 2] = '\0';
-            return true;
+        } else if (r < 0 && errno != EINTR) {
+            return false;
         }
     }
-    /* Fallback if /dev/urandom unavailable */
-    uint64_t seed = monotonic_ms() ^ (uint64_t)getpid();
+    static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < bytes_count; ++i) {
-        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
-        snprintf(out + i * 2, 3, "%02x", (unsigned)((seed >> 32) & 0xFF));
+        out[i * 2]     = hex[raw[i] >> 4];
+        out[i * 2 + 1] = hex[raw[i] & 0xF];
     }
     out[bytes_count * 2] = '\0';
     return true;

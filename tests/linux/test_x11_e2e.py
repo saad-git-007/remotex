@@ -15,8 +15,11 @@ as the viewer, and checks:
   8. File upload to ~/Downloads (in the throwaway HOME)
   9. `remotex status` reports the running host
  10. Security: forged "tailscale serve" requests from a local non-root process are
-     refused, X-Forwarded-For can't fake a local request, and the viewer page sends
-     anti-framing headers (optionally: another local user is refused, --other-user)
+     refused over TCP and over the private Unix socket, a forged request whose client
+     closes at once (TIME_WAIT is listed as uid 0) can't change the clipboard,
+     X-Forwarded-For can't fake a local request, the private socket is 0600 in a 0700
+     directory, and the viewer page sends anti-framing headers (optionally: another
+     local user is refused, --other-user)
  11. `remotex qr` prints a QR code that decodes back to the viewer URL
 
 Nothing here touches $DISPLAY of the calling session, Tailscale, or real settings.
@@ -117,7 +120,10 @@ def main() -> int:
     env = {k: v for k, v in os.environ.items()
            if k not in ("WAYLAND_DISPLAY", "XAUTHORITY", "HYPRLAND_INSTANCE_SIGNATURE")}
     env.update(DISPLAY=args.display, HOME=str(home), XDG_CONFIG_HOME=str(tmp / "config"),
-               XDG_STATE_HOME=str(tmp / "state"), XDG_RUNTIME_DIR=str(tmp / "run"))
+               XDG_STATE_HOME=str(tmp / "state"), XDG_RUNTIME_DIR=str(tmp / "run"),
+               # lets check 10's forged requests carry an allowed login, so only the
+               # "is this really tailscaled?" check stands between them and the host
+               REMOTEX_ALLOWED_LOGINS="owner@example.com")
     (tmp / "run").mkdir(mode=0o700)
 
     procs: list[subprocess.Popen] = []
@@ -321,7 +327,39 @@ def main() -> int:
             _assert("x-frame-options: deny" in hdrs.lower(), "missing X-Frame-Options")
             _assert("frame-ancestors 'none'" in hdrs, "missing CSP frame-ancestors")
             notes.append("anti-framing headers")
-            # (e) optional: another local account
+            # (e) the private Unix socket: owner-only, and a non-root client on it is
+            #     still not tailscaled
+            sock = tmp / "run" / "remotex" / f"http-{args.port}.sock"
+            _assert(sock.is_socket(), f"no private socket at {sock}")
+            _assert((sock.parent.stat().st_mode & 0o777) == 0o700, "socket directory is not 0700")
+            _assert((sock.stat().st_mode & 0o777) == 0o600, "socket is not 0600")
+            code, body = _unix_request(sock, "GET", "/api/status",
+                                       {"Host": authority, "X-Forwarded-For": "100.64.0.7",
+                                        "Tailscale-User-Login": "attacker@example.com"})
+            _assert(code == 403 and "Private connection" in body,
+                    f"forged proxy on the Unix socket -> {code} {body[:120]}")
+            notes.append("private socket 0600 in a 0700 dir, forged proxy on it 403")
+            # (f) send-and-close forgery: the client is gone (TIME_WAIT, listed as uid 0)
+            #     by the time the host checks it. The clipboard must not change.
+            subprocess.run(["xclip", "-selection", "clipboard", "-i"], input=b"clip-before-forgery",
+                           env=env, timeout=5)
+            time.sleep(0.3)
+            payload = json.dumps({"text": "forged-clipboard"}).encode()
+            forged = (f"POST /api/clipboard HTTP/1.1\r\nHost: {authority}\r\n"
+                      f"X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: owner@example.com\r\n"
+                      f"Origin: {ts_url}\r\nContent-Type: application/json\r\n"
+                      f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n").encode() + payload
+            import socket as _socket
+            for _ in range(30):
+                c = _socket.create_connection(("127.0.0.1", args.port), timeout=3)
+                c.sendall(forged)
+                c.close()
+            time.sleep(1.0)
+            clip = subprocess.run(["xclip", "-selection", "clipboard", "-o"], env=env,
+                                  capture_output=True, timeout=5).stdout.decode()
+            _assert(clip == "clip-before-forgery", f"forged send-and-close changed the clipboard to {clip!r}")
+            notes.append("send-and-close forgery ignored")
+            # (g) optional: another local account
             if args.other_user:
                 r = subprocess.run(["sudo", "-n", "-u", args.other_user, "curl", "-s", "-o", "/dev/null",
                                     "-w", "%{http_code}", f"{base}/api/status"],
@@ -396,6 +434,27 @@ def _raw_get(port, path, headers, want_headers=False):
     if want_headers:
         return "\n".join(f"{k}: {v}" for k, v in r.getheaders())
     return r.status, body
+
+
+def _unix_request(sock_path, method, path, headers, body=b""):
+    """HTTP request over a Unix socket with exact headers."""
+    import socket as _socket
+    c = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    c.settimeout(8)
+    c.connect(str(sock_path))
+    head = f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    head += f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    c.sendall(head.encode() + body)
+    data = b""
+    while True:
+        chunk = c.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    c.close()
+    status_line, _, rest = data.partition(b"\r\n")
+    code = int(status_line.split()[1]) if status_line.startswith(b"HTTP/1.") else 0
+    return code, rest.partition(b"\r\n\r\n")[2].decode(errors="replace")
 
 
 def _decode_ascii_qr(text):

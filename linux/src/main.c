@@ -2,6 +2,7 @@
 #include "tr_encoder.h"
 #include "host/tr_host.h"
 #include "tr_json.h"
+#include "tr_local_socket.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
 #include "tr_tailscale.h"
@@ -144,28 +145,28 @@ typedef enum {
 
 static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
     if (err_out) *err_out = STATUS_Q_BAD_RESPONSE;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return NULL;
+    /*
+     * RemoteX: talk to the host over its private Unix socket, and only if the process
+     * there runs as this user, so another account can't answer in its place.
+     */
+    int fd = tr_local_socket_connect(port);
+    if (fd < 0) {
+        int e = errno;
+        if (e == EPERM) {
+            fprintf(stderr, "RemoteX: the socket for port %u belongs to another user; ignoring it\n",
+                    (unsigned)port);
+        }
+        if (err_out) {
+            *err_out = (e == ECONNREFUSED || e == ENOENT || e == EPERM) ? STATUS_Q_NOT_RUNNING
+                                                                        : STATUS_Q_TIMEOUT;
+        }
+        return NULL;
+    }
 
     struct timeval tv_conn = { .tv_sec = 0, .tv_usec = 500000 };
     struct timeval tv_recv = { .tv_sec = 3, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv_conn, sizeof(tv_conn));
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv_recv, sizeof(tv_recv));
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        int e = errno;
-        close(fd);
-        if (err_out) {
-            *err_out = (e == ECONNREFUSED || e == ENOENT) ? STATUS_Q_NOT_RUNNING : STATUS_Q_TIMEOUT;
-        }
-        return NULL;
-    }
 
     char req[128];
     int rlen = snprintf(req, sizeof(req),
@@ -433,9 +434,9 @@ static int cmd_status(int argc, char **argv) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
             printf("Status:     Not running (start with: systemctl --user start remotex-host.service)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
-            printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
+            printf("Status:     Unresponsive (timed out querying the host on port %u)\n", (unsigned)port);
         } else {
-            printf("Status:     Error (invalid response from 127.0.0.1:%u/api/status)\n", (unsigned)port);
+            printf("Status:     Error (invalid response from the host on port %u)\n", (unsigned)port);
         }
         print_local_diagnostics();
         return 1;
@@ -794,7 +795,7 @@ static int cmd_qr(int argc, char **argv) {
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *root = query_local_status(port, &qerr);
     if (!root) {
-        fprintf(stderr, "RemoteX host is not running on 127.0.0.1:%u "
+        fprintf(stderr, "RemoteX host is not running on port %u "
                         "(start it with: systemctl --user start remotex-host.service)\n", (unsigned)port);
         return 1;
     }

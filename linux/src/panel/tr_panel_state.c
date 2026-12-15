@@ -1,9 +1,11 @@
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
+#include "tr_local_socket.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <stdio.h>
@@ -126,7 +128,7 @@ void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st) {
     }
 }
 
-/* Shared non-blocking loopback HTTP client for 127.0.0.1:<port> */
+/* Shared HTTP client for the local host (RemoteX: over its private Unix socket) */
 bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,
                                  const char *json_body, int timeout_ms,
                                  char *resp_buf, size_t resp_cap,
@@ -137,32 +139,18 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
     if (body_len_out) *body_len_out = 0;
     if (!resp_buf || resp_cap < 32) return false;
 
-    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    /*
+     * RemoteX: a Unix-socket connect completes at once, and the host must run as this
+     * user, so another account can't feed the panel a fake address or QR code.
+     */
+    int fd = tr_local_socket_connect(port);
     if (fd < 0) return false;
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
-    if (rc < 0 && errno != EINPROGRESS) {
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
         close(fd);
         return false;
     }
-
     struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-    if (poll(&pfd, 1, 300) <= 0) {
-        close(fd);
-        return false;
-    }
-    int so_err = 0;
-    socklen_t so_len = sizeof(so_err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
-        close(fd);
-        return false;
-    }
 
     char req[1024];
     int rlen = 0;

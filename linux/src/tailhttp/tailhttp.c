@@ -1,12 +1,17 @@
 #include "tailhttp_request_internal.h"
 
+#include <sys/stat.h>
+#include <sys/un.h>
+
 /*
  * RemoteX: find which local user owns the client end of a loopback TCP
  * connection by matching it in /proc/net/tcp (local = peer address, remote =
- * our listening address). Lets the host tell tailscaled (root) and its own
- * user apart from other local accounts. Returns -1 if not found.
+ * our listening address). Lets the host tell its own user apart from other
+ * local accounts. Only an ESTABLISHED socket counts: once a client closes, its
+ * socket is orphaned and later listed as TIME_WAIT with uid 0, which would let
+ * any user pass for root. Returns -1 if not found.
  */
-static long loopback_ipv4_peer_uid(const struct sockaddr_in *peer, int fd) {
+long tailhttp_loopback_peer_uid(const struct sockaddr_in *peer, int fd) {
     struct sockaddr_in self;
     socklen_t slen = sizeof(self);
     if (getsockname(fd, (struct sockaddr *)&self, &slen) != 0 || self.sin_family != AF_INET) {
@@ -33,7 +38,7 @@ static long loopback_ipv4_peer_uid(const struct sockaddr_in *peer, int fd) {
         /* sl local_address rem_address st tx:rx tr:tm retrnsmt uid ... */
         if (sscanf(line, " %d: %63s %63s %7s %*s %*s %*s %lu", &slot, local, remote, st, &u) == 5 &&
             strcasecmp(local, want_local) == 0 && strcasecmp(remote, want_remote) == 0) {
-            uid = (long)u;
+            if (strcmp(st, "01") == 0) uid = (long)u; /* TCP_ESTABLISHED */
             break;
         }
     }
@@ -182,16 +187,79 @@ static void *conn_worker(void *arg) {
     return NULL;
 }
 
+static void accept_one(tailhttp_server_t *srv, int lfd, bool is_unix) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof(ss);
+    int cfd = accept4(lfd, (struct sockaddr *)&ss, &slen, SOCK_CLOEXEC); /* RemoteX: not inherited by children */
+    if (cfd < 0) return;
+
+    if (atomic_load(&srv->active_conns) >= TAILHTTP_MAX_CONNS) {
+        close(cfd);
+        return;
+    }
+
+    tailhttp_conn_t *conn = (tailhttp_conn_t *)calloc(1, sizeof(*conn));
+    if (!conn) {
+        close(cfd);
+        return;
+    }
+    conn->fd = cfd;
+    conn->srv = srv;
+    conn->rx_cap = 16384;
+    conn->rx_buf = (uint8_t *)malloc(conn->rx_cap);
+    if (!conn->rx_buf) {
+        close(cfd);
+        free(conn);
+        return;
+    }
+    conn->peer_uid = -1;
+    if (is_unix) {
+        /* RemoteX: the kernel says who connected; nothing to parse or race. */
+        struct ucred cred;
+        socklen_t clen = sizeof(cred);
+        if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0) {
+            conn->peer_uid = (long)cred.uid;
+        }
+        conn->via_unix = true;
+        snprintf(conn->peer_ip, sizeof(conn->peer_ip), "127.0.0.1");
+    } else if (ss.ss_family == AF_INET) {
+        struct sockaddr_in *s4 = (struct sockaddr_in *)&ss;
+        inet_ntop(AF_INET, &s4->sin_addr, conn->peer_ip, sizeof(conn->peer_ip));
+        if ((ntohl(s4->sin_addr.s_addr) >> 24) == 127) {
+            conn->peer_uid = tailhttp_loopback_peer_uid(s4, cfd);
+        }
+    } else if (ss.ss_family == AF_INET6) {
+        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&ss;
+        inet_ntop(AF_INET6, &s6->sin6_addr, conn->peer_ip, sizeof(conn->peer_ip));
+    }
+
+    atomic_fetch_add(&srv->active_conns, 1);
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&th, &attr, conn_worker, conn) != 0) {
+        atomic_fetch_sub(&srv->active_conns, 1);
+        close(cfd);
+        free(conn->rx_buf);
+        free(conn);
+    }
+    pthread_attr_destroy(&attr);
+}
+
 static void *accept_loop(void *arg) {
     tailhttp_server_t *srv = (tailhttp_server_t *)arg;
-    struct pollfd pfds[2];
+    struct pollfd pfds[3];
     pfds[0].fd = srv->listen_fd;
     pfds[0].events = POLLIN;
     pfds[1].fd = srv->wake_pipe[0];
     pfds[1].events = POLLIN;
+    pfds[2].fd = srv->unix_fd; /* poll ignores a negative fd */
+    pfds[2].events = POLLIN;
+    pfds[2].revents = 0;
 
     while (atomic_load(&srv->running)) {
-        int rc = poll(pfds, 2, 500);
+        int rc = poll(pfds, 3, 500);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;
@@ -203,56 +271,8 @@ static void *accept_loop(void *arg) {
             (void)ign;
             if (!atomic_load(&srv->running)) break;
         }
-        if (pfds[0].revents & POLLIN) {
-            struct sockaddr_storage ss;
-            socklen_t slen = sizeof(ss);
-            int cfd = accept(srv->listen_fd, (struct sockaddr *)&ss, &slen);
-            if (cfd < 0) continue;
-
-            if (atomic_load(&srv->active_conns) >= TAILHTTP_MAX_CONNS) {
-                close(cfd);
-                continue;
-            }
-
-            tailhttp_conn_t *conn = (tailhttp_conn_t *)calloc(1, sizeof(*conn));
-            if (!conn) {
-                close(cfd);
-                continue;
-            }
-            conn->fd = cfd;
-            conn->srv = srv;
-            conn->rx_cap = 16384;
-            conn->rx_buf = (uint8_t *)malloc(conn->rx_cap);
-            if (!conn->rx_buf) {
-                close(cfd);
-                free(conn);
-                continue;
-            }
-            conn->peer_uid = -1;
-            if (ss.ss_family == AF_INET) {
-                struct sockaddr_in *s4 = (struct sockaddr_in *)&ss;
-                inet_ntop(AF_INET, &s4->sin_addr, conn->peer_ip, sizeof(conn->peer_ip));
-                if ((ntohl(s4->sin_addr.s_addr) >> 24) == 127) {
-                    conn->peer_uid = loopback_ipv4_peer_uid(s4, cfd);
-                }
-            } else if (ss.ss_family == AF_INET6) {
-                struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&ss;
-                inet_ntop(AF_INET6, &s6->sin6_addr, conn->peer_ip, sizeof(conn->peer_ip));
-            }
-
-            atomic_fetch_add(&srv->active_conns, 1);
-            pthread_t th;
-            pthread_attr_t attr;
-            pthread_attr_init(&attr);
-            pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-            if (pthread_create(&th, &attr, conn_worker, conn) != 0) {
-                atomic_fetch_sub(&srv->active_conns, 1);
-                close(cfd);
-                free(conn->rx_buf);
-                free(conn);
-            }
-            pthread_attr_destroy(&attr);
-        }
+        if (pfds[0].revents & POLLIN) accept_one(srv, srv->listen_fd, false);
+        if (srv->unix_fd >= 0 && (pfds[2].revents & POLLIN)) accept_one(srv, srv->unix_fd, true);
     }
     return NULL;
 }
@@ -265,6 +285,14 @@ tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg) {
              (cfg->bind_addr && cfg->bind_addr[0]) ? cfg->bind_addr : "127.0.0.1");
     srv->port = cfg->port;
     srv->listen_fd = -1;
+    srv->unix_fd = -1;
+    if (cfg->unix_path && cfg->unix_path[0]) {
+        if (strlen(cfg->unix_path) >= sizeof(srv->unix_path)) {
+            free(srv);
+            return NULL;
+        }
+        snprintf(srv->unix_path, sizeof(srv->unix_path), "%s", cfg->unix_path);
+    }
     srv->wake_pipe[0] = -1;
     srv->wake_pipe[1] = -1;
     srv->on_request = cfg->on_request;
@@ -275,11 +303,48 @@ tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg) {
     return srv;
 }
 
+/*
+ * RemoteX: listen on the private Unix socket. A leftover socket from a host that
+ * died is replaced; a live one (another host on the same port) is an error, and
+ * anything that is not a socket is never removed.
+ */
+static int listen_unix(const char *path) {
+    struct sockaddr_un ua;
+    memset(&ua, 0, sizeof(ua));
+    ua.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(ua.sun_path)) return -1;
+    memcpy(ua.sun_path, path, strlen(path));
+
+    struct stat st;
+    if (lstat(path, &st) == 0) {
+        if (!S_ISSOCK(st.st_mode)) return -1;
+        int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (probe < 0) return -1;
+        bool live = connect(probe, (struct sockaddr *)&ua, sizeof(ua)) == 0;
+        close(probe);
+        if (live) return -1;
+        unlink(path);
+    }
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    if (bind(fd, (struct sockaddr *)&ua, sizeof(ua)) != 0) {
+        close(fd);
+        return -1;
+    }
+    if (chmod(path, 0600) != 0 || listen(fd, 64) != 0) {
+        close(fd);
+        unlink(path);
+        return -1;
+    }
+    return fd;
+}
+
 int tailhttp_start(tailhttp_server_t *srv) {
     if (!srv || srv->started) return -1;
-    if (pipe(srv->wake_pipe) != 0) return -1;
+    if (pipe2(srv->wake_pipe, O_CLOEXEC) != 0) return -1;
 
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         close(srv->wake_pipe[0]);
         close(srv->wake_pipe[1]);
@@ -312,11 +377,27 @@ int tailhttp_start(tailhttp_server_t *srv) {
     }
 
     srv->listen_fd = fd;
+    if (srv->unix_path[0]) {
+        srv->unix_fd = listen_unix(srv->unix_path);
+        if (srv->unix_fd < 0) {
+            close(fd);
+            srv->listen_fd = -1;
+            close(srv->wake_pipe[0]);
+            close(srv->wake_pipe[1]);
+            srv->wake_pipe[0] = srv->wake_pipe[1] = -1;
+            return -1;
+        }
+    }
     atomic_store(&srv->running, true);
     if (pthread_create(&srv->accept_thread, NULL, accept_loop, srv) != 0) {
         atomic_store(&srv->running, false);
         close(fd);
         srv->listen_fd = -1;
+        if (srv->unix_fd >= 0) {
+            close(srv->unix_fd);
+            srv->unix_fd = -1;
+            unlink(srv->unix_path);
+        }
         close(srv->wake_pipe[0]);
         close(srv->wake_pipe[1]);
         srv->wake_pipe[0] = srv->wake_pipe[1] = -1;
@@ -343,6 +424,11 @@ void tailhttp_stop(tailhttp_server_t *srv) {
     if (srv->listen_fd >= 0) {
         close(srv->listen_fd);
         srv->listen_fd = -1;
+    }
+    if (srv->unix_fd >= 0) {
+        close(srv->unix_fd);
+        srv->unix_fd = -1;
+        unlink(srv->unix_path);
     }
     if (srv->wake_pipe[0] >= 0) {
         close(srv->wake_pipe[0]);

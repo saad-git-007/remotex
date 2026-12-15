@@ -3,13 +3,20 @@
 #include "tr_proc.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     TR_TS_CMD_TIMEOUT_MS = 5000,
@@ -211,33 +218,164 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
     return 0;
 }
 
-int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err_out, size_t err_cap) {
+static int64_t serve_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void serve_drain(int fd, char *buf, size_t cap, size_t *len) {
+    for (;;) {
+        char tmp[512];
+        ssize_t n = read(fd, tmp, sizeof(tmp));
+        if (n <= 0) return;
+        if (!buf || cap == 0) continue;
+        for (ssize_t k = 0; k < n; ++k) {
+            if (*len + 1 >= cap) { /* keep the newest output */
+                memmove(buf, buf + cap / 2, *len - cap / 2);
+                *len -= cap / 2;
+            }
+            buf[(*len)++] = tmp[k];
+        }
+        buf[*len] = '\0';
+    }
+}
+
+/* Last non-empty line of the CLI's output, for error messages. */
+static void serve_last_line(const char *buf, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    const char *end = buf + strlen(buf);
+    while (end > buf && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' ')) end--;
+    const char *start = end;
+    while (start > buf && start[-1] != '\n') start--;
+    snprintf(out, cap, "%.*s", (int)(end - start), start);
+}
+
+int tr_tailscale_serve_spawn(uint16_t local_port, uint16_t https_port, tr_ts_serve_proc_t *out,
+                             char *err_out, size_t err_cap) {
+    if (!out) return -1;
+    out->pid = 0;
+    out->out_fd = -1;
+    if (err_out && err_cap) err_out[0] = '\0';
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
+
     char https_arg[32];
     char target_arg[64];
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
     snprintf(target_arg, sizeof(target_arg), "http://127.0.0.1:%u", (unsigned)local_port);
 
-    const char *argv[] = { "tailscale", "serve", "--bg", https_arg, target_arg, NULL };
-    char *out = NULL;
-    size_t out_len = 0;
-    int rc = run_cmd_capture(argv, &out, &out_len, 8192);
-    if (rc != 0) {
-        if (err_out && err_cap > 0) {
-            if (out && out_len > 0) {
-                while (out_len > 0 && (out[out_len - 1] == '\n' || out[out_len - 1] == '\r')) {
-                    out[--out_len] = '\0';
-                }
-                snprintf(err_out, err_cap, "%s", out);
-            } else {
-                snprintf(err_out, err_cap, "tailscale serve failed (exit %d)", rc);
-            }
-        }
-        free(out);
+    /* A background mapping left on this port by an older version blocks a foreground one. */
+    (void)tr_tailscale_serve_stop(https_port);
+
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0) {
+        if (err_out && err_cap) snprintf(err_out, err_cap, "pipe: %s", strerror(errno));
         return -1;
     }
-    free(out);
+    pid_t parent = getpid();
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        if (err_out && err_cap) snprintf(err_out, err_cap, "fork: %s", strerror(errno));
+        return -1;
+    }
+    if (pid == 0) {
+        /* If the host dies, take the mapping down with it. */
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(127);
+        int devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (devnull >= 0) dup2(devnull, STDIN_FILENO);
+        dup2(fds[1], STDOUT_FILENO);
+        dup2(fds[1], STDERR_FILENO);
+        const char *argv[] = { "tailscale", "serve", https_arg, target_arg, NULL };
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    int fl = fcntl(fds[0], F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
+
+    char buf[2048];
+    size_t len = 0;
+    buf[0] = '\0';
+    bool ok = false;
+    bool exited = false;
+    int64_t deadline = serve_now_ms() + 10000;
+    while (serve_now_ms() < deadline) {
+        struct pollfd pfd = { .fd = fds[0], .events = POLLIN, .revents = 0 };
+        (void)poll(&pfd, 1, 100);
+        serve_drain(fds[0], buf, sizeof(buf), &len);
+        if (strstr(buf, "Press Ctrl+C") || strstr(buf, "Available within")) {
+            ok = true;
+            break;
+        }
+        int st = 0;
+        if (waitpid(pid, &st, WNOHANG) == pid) {
+            serve_drain(fds[0], buf, sizeof(buf), &len);
+            exited = true;
+            break;
+        }
+    }
+    if (!ok) {
+        if (!exited) {
+            kill(pid, SIGTERM);
+            for (int i = 0; i < 100 && waitpid(pid, NULL, WNOHANG) == 0; ++i) {
+                struct timespec ts = { 0, 20 * 1000000L };
+                nanosleep(&ts, NULL);
+            }
+            kill(pid, SIGKILL);
+            (void)waitpid(pid, NULL, 0);
+        }
+        close(fds[0]);
+        if (err_out && err_cap) {
+            char last[200];
+            serve_last_line(buf, last, sizeof(last));
+            snprintf(err_out, err_cap, "%s", last[0] ? last : "tailscale serve did not start");
+        }
+        return -1;
+    }
+    out->pid = pid;
+    out->out_fd = fds[0];
     return 0;
+}
+
+bool tr_tailscale_serve_alive(tr_ts_serve_proc_t *p) {
+    if (!p || p->pid <= 0) return false;
+    /* Keep reading its output so the CLI never blocks on a full pipe. */
+    if (p->out_fd >= 0) serve_drain(p->out_fd, NULL, 0, NULL);
+    if (waitpid(p->pid, NULL, WNOHANG) == p->pid) {
+        p->pid = 0;
+        if (p->out_fd >= 0) close(p->out_fd);
+        p->out_fd = -1;
+        return false;
+    }
+    return true;
+}
+
+void tr_tailscale_serve_kill(tr_ts_serve_proc_t *p) {
+    if (!p) return;
+    if (p->pid > 0) {
+        /* SIGTERM lets the CLI remove its mapping; tailscaled drops it on SIGKILL too. */
+        kill(p->pid, SIGTERM);
+        bool gone = false;
+        for (int i = 0; i < 150; ++i) {
+            if (waitpid(p->pid, NULL, WNOHANG) == p->pid) {
+                gone = true;
+                break;
+            }
+            struct timespec ts = { 0, 20 * 1000000L };
+            nanosleep(&ts, NULL);
+        }
+        if (!gone) {
+            kill(p->pid, SIGKILL);
+            (void)waitpid(p->pid, NULL, 0);
+        }
+    }
+    p->pid = 0;
+    if (p->out_fd >= 0) close(p->out_fd);
+    p->out_fd = -1;
 }
 
 int tr_tailscale_serve_stop(uint16_t https_port) {

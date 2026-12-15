@@ -346,6 +346,7 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
     req->content_length = -1;
     snprintf(req->peer_ip, sizeof(req->peer_ip), "%s", conn->peer_ip);
     req->peer_uid = conn->peer_uid;
+    req->via_unix = conn->via_unix;
 
     char line[4096];
     line_status_t rls = conn_fill_line(conn, line, sizeof(line));

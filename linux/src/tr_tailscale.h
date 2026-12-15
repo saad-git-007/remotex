@@ -46,10 +46,26 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port);
 
 int64_t tr_parse_rfc3339_utc(const char *s);
 
-/* Expose http://127.0.0.1:<local_port> on https://<magicdns>:<https_port> via `tailscale serve`. */
-int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err_out, size_t err_cap);
+/*
+ * RemoteX: run `tailscale serve --https=<https_port> http://127.0.0.1:<local_port>` in the
+ * foreground as a child process. Its mapping lives exactly as long as that process (tailscaled
+ * drops it when the CLI exits, however it exits), and the child gets SIGTERM if the host dies.
+ * Nothing persists across a crash or reboot for another local account to inherit by binding
+ * the port. Clears a background mapping an older version left on the port first.
+ */
+typedef struct {
+    int pid;    /* 0 when not running */
+    int out_fd; /* read end of the CLI's output, -1 when not running */
+} tr_ts_serve_proc_t;
 
-/* Tear down `tailscale serve` for <https_port>. */
+int tr_tailscale_serve_spawn(uint16_t local_port, uint16_t https_port, tr_ts_serve_proc_t *out,
+                             char *err_out, size_t err_cap);
+/* True while the serve process runs; reaps it and clears *p once it has exited. */
+bool tr_tailscale_serve_alive(tr_ts_serve_proc_t *p);
+/* Stop the serve process (removing the mapping) and wait for it. */
+void tr_tailscale_serve_kill(tr_ts_serve_proc_t *p);
+
+/* Remove a background `tailscale serve` mapping for <https_port>. */
 int tr_tailscale_serve_stop(uint16_t https_port);
 
 /* Look up peer network path ("direct" or "relay:<region>") for an IPv4/IPv6 peer IP. */

@@ -8,7 +8,8 @@
 struct tailhttp_conn {
     int fd;
     char peer_ip[64];
-    long peer_uid; /* RemoteX: owning uid of a loopback IPv4 client socket, -1 if unknown */
+    long peer_uid; /* RemoteX: uid of the local client (SO_PEERCRED or /proc/net/tcp), -1 if unknown */
+    bool via_unix; /* RemoteX: accepted on the private Unix socket */
     uint8_t *rx_buf;
     size_t rx_len;
     size_t rx_pos;
@@ -27,6 +28,8 @@ struct tailhttp_server {
     char bind_addr[64];
     uint16_t port;
     int listen_fd;
+    int unix_fd;        /* RemoteX: private Unix socket listener, -1 if none */
+    char unix_path[108];
     int wake_pipe[2];
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
@@ -36,3 +39,8 @@ struct tailhttp_server {
     atomic_bool running;
     atomic_int active_conns;
 };
+
+#include <netinet/in.h>
+
+/* RemoteX: uid owning the ESTABLISHED client end of a loopback IPv4 connection, else -1. */
+long tailhttp_loopback_peer_uid(const struct sockaddr_in *peer, int fd);

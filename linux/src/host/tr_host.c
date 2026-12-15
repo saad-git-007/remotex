@@ -61,20 +61,12 @@ uint64_t tr_host_now_ms(void) {
 void tr_host_generate_random_hex(char *out, size_t nbytes) {
     uint8_t raw[32];
     if (nbytes > sizeof(raw)) nbytes = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
+    /* RemoteX: kernel CSPRNG only (getrandom blocks until it is seeded); never fall
+     * back to a predictable generator for access tokens. */
     size_t got = 0;
-    if (fd >= 0) {
-        while (got < nbytes) {
-            ssize_t r = read(fd, raw + got, nbytes - got);
-            if (r <= 0) break;
-            got += (size_t)r;
-        }
-        close(fd);
-    }
     while (got < nbytes) {
-        /* RemoteX: never fall back to a predictable generator for access tokens. */
         ssize_t r = getrandom(raw + got, nbytes - got, 0);
-        if (r > 0) {
+        if (r > 0 && (size_t)r <= nbytes - got) {
             got += (size_t)r;
         } else if (r < 0 && errno != EINTR) {
             fprintf(stderr, "RemoteX: no secure randomness available, refusing to create a token\n");
@@ -192,6 +184,24 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
     }
 }
 
+/*
+ * RemoteX: `tailscale serve` runs as our child. If it exits (tailscaled restarted, CLI
+ * killed), its mapping is gone: report it and let the reaper start a new one.
+ */
+static bool serve_child_died(tr_host_t *host) {
+    bool died = false;
+    pthread_mutex_lock(&host->mu);
+    if (host->serve_started && !host->stopping && !tr_tailscale_serve_alive(&host->serve_proc)) {
+        uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+        host->serve_started = false;
+        snprintf(host->ts.error, sizeof(host->ts.error), "tailscale serve stopped; restarting it");
+        snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
+        died = true;
+    }
+    pthread_mutex_unlock(&host->mu);
+    return died;
+}
+
 static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
     if (!host || host->cfg.direct_mode) return false;
 
@@ -223,13 +233,14 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
     if (fresh.running && fresh.url[0] != '\0') {
         if (!no_serve && !serve_started) {
             char serr[256] = {0};
-            int serve_rc = tr_tailscale_serve_start(bound_port, https_port, serr, sizeof(serr));
+            tr_ts_serve_proc_t proc;
+            int serve_rc = tr_tailscale_serve_spawn(bound_port, https_port, &proc, serr, sizeof(serr));
 
             pthread_mutex_lock(&host->mu);
             if (host->stopping) {
                 pthread_mutex_unlock(&host->mu);
                 if (serve_rc == 0) {
-                    tr_tailscale_serve_stop(https_port);
+                    tr_tailscale_serve_kill(&proc);
                 }
                 return false;
             }
@@ -238,6 +249,7 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
                 snprintf(host->hostname, sizeof(host->hostname), "%s", fresh.hostname);
             }
             if (serve_rc == 0) {
+                host->serve_proc = proc;
                 host->serve_started = true;
                 host->serve_owned = true;
                 snprintf(host->url, sizeof(host->url), "%s", fresh.url);
@@ -354,6 +366,7 @@ static void *reaper_thread_main(void *arg) {
 
         tr_host_reap_stale_sessions(host);
         cleanup_idle_virtual_display(host);
+        if (serve_child_died(host)) ts_needs_recovery = true;
         uint64_t now = tr_host_now_ms();
         bool periodic_check = (now >= last_ts_check_ms && (now - last_ts_check_ms) >= 30000ULL);
         if (ts_needs_recovery || periodic_check) {
@@ -371,6 +384,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     if (!cfg) return NULL;
     tr_host_t *host = (tr_host_t *)calloc(1, sizeof(*host));
     if (!host) return NULL;
+    host->serve_proc.out_fd = -1;
 
     host->cfg = *cfg;
     if (host->cfg.https_port == 0) host->cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
@@ -512,7 +526,8 @@ int tr_host_start(tr_host_t *host) {
                  n > 0 ? ips[0] : "127.0.0.1", (unsigned)bound_port, host->direct_token);
     } else if (host->ts.running && host->ts.url[0] && !host->cfg.no_serve) {
         char serr[256] = {0};
-        if (tr_tailscale_serve_start(bound_port, host->cfg.https_port, serr, sizeof(serr)) == 0) {
+        if (tr_tailscale_serve_spawn(bound_port, host->cfg.https_port, &host->serve_proc,
+                                     serr, sizeof(serr)) == 0) {
             host->serve_started = true;
             host->serve_owned = true;
             snprintf(host->url, sizeof(host->url), "%s", host->ts.url);
@@ -571,6 +586,12 @@ void tr_host_stop(tr_host_t *host) {
         pthread_join(host->reaper_thread, NULL);
         host->reaper_started = false;
     }
+    /* RemoteX: take the tailscale serve mapping down while we still hold the port. */
+    if (host->serve_owned || host->serve_started) {
+        tr_tailscale_serve_kill(&host->serve_proc);
+        host->serve_started = false;
+        host->serve_owned = false;
+    }
     /* Stop main control server before direct_http */
     if (host->http) {
         tailhttp_stop(host->http);
@@ -582,11 +603,6 @@ void tr_host_stop(tr_host_t *host) {
         tailhttp_destroy(host->direct_http);
         host->direct_http = NULL;
         host->direct_port = 0;
-    }
-    if (host->serve_owned || host->serve_started) {
-        tr_tailscale_serve_stop(host->cfg.https_port);
-        host->serve_started = false;
-        host->serve_owned = false;
     }
     tr_session_t *to_close[TR_MAX_SESSIONS];
     int close_count = 0;

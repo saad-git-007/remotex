@@ -108,6 +108,7 @@ set(TR_WOL_SOURCES
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_proc.c
+  src/tr_local_socket.c
   src/tr_settings.c
   src/tr_tailscale.c
   src/transfer/tr_transfer.c
@@ -299,6 +300,13 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_tailhttp_peer tests/test_tailhttp_peer.c src/tr_json.c)
+  target_include_directories(test_tailhttp_peer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_definitions(test_tailhttp_peer PRIVATE _GNU_SOURCE)
+  target_compile_options(test_tailhttp_peer PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_tailhttp_peer PRIVATE tailhttp pthread)
+  add_test(NAME test_tailhttp_peer COMMAND test_tailhttp_peer)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

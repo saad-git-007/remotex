@@ -22,7 +22,8 @@ typedef struct {
     char path[1024];
     char query[1024];
     char peer_ip[64];
-    long peer_uid; /* RemoteX: owning uid of a loopback IPv4 client socket, -1 if unknown */
+    long peer_uid; /* RemoteX: uid of the local client (SO_PEERCRED or /proc/net/tcp), -1 if unknown */
+    bool via_unix; /* RemoteX: arrived on the private Unix socket */
     tailhttp_header_t headers[TAILHTTP_MAX_HEADERS];
     size_t header_count;
     int64_t content_length;
@@ -41,6 +42,7 @@ typedef bool (*tailhttp_is_streaming_cb)(const tailhttp_req_t *req, void *userda
 typedef struct {
     const char *bind_addr;
     uint16_t port;
+    const char *unix_path; /* RemoteX: also listen on this Unix socket (NULL: TCP only) */
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;

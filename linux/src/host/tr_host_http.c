@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_local_socket.h"
 #include "tr_settings.h"
 
 #include <arpa/inet.h>
@@ -90,6 +91,18 @@ static bool is_tailnet_ip(const char *ip) {
                v6.s6_addr[4] == 0xa1 && v6.s6_addr[5] == 0xe0;
     }
     return false;
+}
+
+/* RemoteX: same address, whatever its spelling (e.g. fd7a:115c:a1e0::1 vs. expanded). */
+static bool same_ip(const char *a, const char *b) {
+    if (!a || !a[0] || !b || !b[0]) return false;
+    struct in_addr a4, b4;
+    if (inet_pton(AF_INET, a, &a4) == 1) {
+        return inet_pton(AF_INET, b, &b4) == 1 && a4.s_addr == b4.s_addr;
+    }
+    struct in6_addr a6, b6;
+    return inet_pton(AF_INET6, a, &a6) == 1 && inet_pton(AF_INET6, b, &b6) == 1 &&
+           memcmp(&a6, &b6, sizeof(a6)) == 0;
 }
 
 static bool auth_is_rate_limited(tr_host_t *host, const char *ip) {
@@ -353,12 +366,16 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
          * RemoteX: a proxied request must come from tailscaled itself (root), not from
          * another local process forging X-Forwarded-For, and must carry the Tailscale
          * identity of an allowed user (tailscale serve adds Tailscale-User-Login).
+         * peer_uid counts only a live (ESTABLISHED) socket, so a client that sends and
+         * closes at once can't pass for root. The private Unix socket is for the panel
+         * and CLI only and never counts as the proxy.
          */
-        if (req->peer_uid != 0) {
+        if (req->via_unix || req->peer_uid != 0) {
             tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
             return;
         }
         bool allowed = false;
+        bool from_self = false;
         bool identity_ok = false;
         const char *login = tailhttp_header(req, "Tailscale-User-Login");
         pthread_mutex_lock(&host->mu);
@@ -367,12 +384,24 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
             if (strcmp(host_hdr, ts_authority) == 0 && is_tailnet_ip(caller_ip)) {
                 snprintf(expected_origin, sizeof(expected_origin), "%s", host->ts.url);
                 allowed = true;
+                /*
+                 * RemoteX: a request from this node's own tailnet address was made on
+                 * this computer, by any local account, and Tailscale labels it with the
+                 * owner's login. Refuse it: other accounts must not pass as the owner.
+                 */
+                from_self = same_ip(caller_ip, host->ts.ipv4) || same_ip(caller_ip, host->ts.ipv6);
                 identity_ok = tailscale_login_allowed(login, host->ts.owner_login);
             }
         }
         pthread_mutex_unlock(&host->mu);
         if (!allowed) {
             tailhttp_send_error(conn, 403, "Unknown host.", NULL, false);
+            return;
+        }
+        if (from_self) {
+            tailhttp_send_error(conn, 403,
+                                "Open RemoteX from another device. On this computer, use the panel.",
+                                NULL, false);
             return;
         }
         if (!identity_ok) {
@@ -553,12 +582,29 @@ int tr_host_start_http(tr_host_t *host) {
     memset(&hcfg, 0, sizeof(hcfg));
     hcfg.bind_addr = host->cfg.direct_mode ? "0.0.0.0" : "127.0.0.1";
     hcfg.port = host->cfg.port;
+    /* RemoteX: private Unix socket for the panel and the CLI. */
+    host->unix_path[0] = '\0';
+    char uerr[160] = {0};
+    if (!tr_local_socket_path(host->cfg.port, host->unix_path, sizeof(host->unix_path))) {
+        host->unix_path[0] = '\0';
+        fprintf(stderr, "RemoteX: no private socket path (set XDG_RUNTIME_DIR); "
+                        "the panel and CLI can't reach this host\n");
+    } else if (!tr_local_socket_prepare_dir(host->unix_path, uerr, sizeof(uerr))) {
+        fprintf(stderr, "RemoteX: %s; the panel and CLI can't reach this host\n", uerr);
+        host->unix_path[0] = '\0';
+    }
+    hcfg.unix_path = host->unix_path[0] ? host->unix_path : NULL;
     hcfg.on_request = host_on_request;
     hcfg.is_streaming = host_is_streaming;
     hcfg.userdata = host;
 
     host->http = tailhttp_create(&hcfg);
     if (!host->http || tailhttp_start(host->http) != 0) {
+        if (host->unix_path[0]) {
+            fprintf(stderr, "RemoteX: cannot listen on 127.0.0.1:%u or %s "
+                            "(is another RemoteX host running?)\n",
+                    (unsigned)host->cfg.port, host->unix_path);
+        }
         return -1;
     }
     return 0;

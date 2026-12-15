@@ -92,6 +92,8 @@ struct tr_host {
     uint64_t vdisp_lease_until_ms;
     bool serve_started;
     bool serve_owned;
+    char unix_path[108]; /* RemoteX: private socket for the panel and CLI */
+    tr_ts_serve_proc_t serve_proc; /* RemoteX: foreground `tailscale serve` child */
 
     tailhttp_server_t *http;
     tailhttp_server_t *direct_http;
