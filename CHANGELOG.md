@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx6 (2026-12-15)
 
 ### Added
 - File manager in the viewer. A **Files** button in the toolbar opens a panel that
