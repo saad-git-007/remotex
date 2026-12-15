@@ -9,13 +9,14 @@ Android user agent) and drives the viewer's touch UI:
      characters missing from the US layout: ö ñ € ✓
   2. An IME composition (predictive text) is committed as one word
   3. Text pasted into the keyboard field reaches the remote text box
-  4. Key bar layout: Ctrl, Shift, Ctrl+C, Ctrl+V, Ctrl+⇧+V, ⇧+◀ (no Super / Alt)
+  4. Key bar layout: Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+⇧+V, ⇧+◀ (no Super / Alt / Shift)
   5. ⇧+◀ selects on the host, and Ctrl+C copies that selection to the phone clipboard
   6. Ctrl+V pastes the phone clipboard into the remote text box
   7. Ctrl+⇧+V (terminal paste) also syncs the phone clipboard first
   8. Sticky Ctrl then a typed letter is a shortcut (Ctrl+A), not the letter
   9. With Caps Lock on, typed text still arrives exactly as committed
  10. After the host stops (SIGTERM), the keyboard map is exactly as before
+ 11. The Ctrl+R key reaches the app as a shortcut
 
 Usage: python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex [--display :76]
 """
@@ -50,6 +51,10 @@ def terminal_paste(_event):
         text.insert('insert', '[CSV-empty]')
     return 'break'
 text.bind('<Control-Key-V>', terminal_paste)   # Ctrl+Shift+V
+def ctrl_r(_event):
+    text.insert('insert', '[CR]')
+    return 'break'
+text.bind('<Control-Key-r>', ctrl_r)
 def dump():
     with open(out + '.tmp', 'w', encoding='utf-8') as f:
         f.write(text.get('1.0', 'end-1c'))
@@ -252,9 +257,9 @@ def main() -> int:
             labels = page.evaluate("[...document.querySelectorAll('#keyBar button')].map(b => b.textContent)")
 
             def key_bar():
-                for want in ["Ctrl", "Shift", "Ctrl+C", "Ctrl+V", "Ctrl+⇧+V", "⇧+◀"]:
+                for want in ["Ctrl", "Ctrl+R", "Ctrl+C", "Ctrl+V", "Ctrl+⇧+V", "⇧+◀"]:
                     _assert(want in labels, f"missing {want!r} in {labels}")
-                for gone in ["Super", "Alt", "Win"]:
+                for gone in ["Super", "Alt", "Win", "Shift"]:
                     _assert(gone not in labels, f"{gone!r} still present in {labels}")
                 page.locator("#keyBar").screenshot(path=str(tmp / "keybar.png"))
                 for width in (360, 384, 412):  # common Android Chrome widths
@@ -303,6 +308,12 @@ def main() -> int:
                 wait_for(lambda: "[CSV]term-77" in remote_text(), 8, "Ctrl+Shift+V paste")
                 return "Ctrl+Shift+V reached the app with the phone clipboard"
             check("7. Ctrl+⇧+V from phone", ctrl_shift_v)
+
+            def ctrl_r():
+                tap("Ctrl+R")
+                wait_for(lambda: "[CR]" in remote_text(), 6, "Ctrl+R in the app")
+                return "Ctrl+R reached the app as a shortcut"
+            check("11. Ctrl+R key", ctrl_r)
 
             def sticky_ctrl():
                 ime_commit("\nline-tail")
@@ -365,7 +376,7 @@ def main() -> int:
     for name, ok, detail in sorted(results, key=lambda r: int(r[0].split(".")[0])):
         ok_all &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<34}  {detail}")
-    return 0 if ok_all and len(results) == 11 else 1
+    return 0 if ok_all and len(results) == 12 else 1
 
 
 if __name__ == "__main__":

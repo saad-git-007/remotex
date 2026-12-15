@@ -230,9 +230,8 @@ export function installMobileUI({
         ]
       : isLinux
         ? [
-            // RemoteX: Super and Alt removed; the chords below cover the common needs.
+            // RemoteX: Super, Alt and Shift removed; the chords below cover the common needs.
             ['ControlLeft', 'Ctrl'],
-            ['ShiftLeft', 'Shift'],
           ]
         : [
             ['ControlLeft', '⌃'],
@@ -242,7 +241,8 @@ export function installMobileUI({
           ];
     const quickCombos = isLinux
       ? [
-          // RemoteX: copy, paste, terminal paste and extend-selection-left.
+          // RemoteX: reload / history search, copy, paste, terminal paste, extend selection left.
+          ['ControlLeft', 'KeyR', 'Ctrl+R', 'Ctrl+R'],
           ['ControlLeft', 'KeyC', 'Ctrl+C', 'Ctrl+C'],
           ['ControlLeft', 'KeyV', 'Ctrl+V', 'Ctrl+V'],
           [['ControlLeft', 'ShiftLeft'], 'KeyV', 'Ctrl+⇧+V', 'Ctrl+Shift+V'],

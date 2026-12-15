@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- Phone key bar on Linux hosts: the sticky Shift key is replaced by a Ctrl+R key.
 - New RemoteX icon in place of TailRemote's: two chevrons, this device and the remote
   desktop, meet to form an X. The web manifest now lists 192 and 512 px icons and a
   separate full-bleed Android adaptive icon; the iPhone home-screen icon is full-bleed.
