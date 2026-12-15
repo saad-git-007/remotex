@@ -370,8 +370,10 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     });
   }
 
+  // RemoteX: drops on a panel that takes files itself (the Files panel) are left to it.
+  const ownDrop = (e) => Boolean(e.target?.closest?.('[data-own-drop]'));
   window.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e) || !getCurrent()) return;
+    if (!hasFiles(e) || !getCurrent() || ownDrop(e)) return;
     e.preventDefault();
     dragDepth++;
     dropDock.hidden = false;
@@ -382,7 +384,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     scheduleDropProbe(e.clientX, e.clientY);
   });
   window.addEventListener('dragover', (e) => {
-    if (!hasFiles(e) || !getCurrent()) return;
+    if (!hasFiles(e) || !getCurrent() || ownDrop(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     lastDragClient = { x: e.clientX, y: e.clientY };
@@ -394,7 +396,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     }
   });
   window.addEventListener('dragleave', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) || ownDrop(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) clearDragVisuals();
   });
@@ -436,7 +438,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   window.addEventListener('drop', async (e) => {
-    if (!hasFiles(e) || !getCurrent()) return;
+    if (!hasFiles(e) || !getCurrent() || ownDrop(e)) return;
     e.preventDefault();
     // Synchronously snapshot DataTransfer entries/files and drop coordinates before any await.
     const entries = Array.from(e.dataTransfer?.items || [])
@@ -531,7 +533,19 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     }
   });
 
+  // RemoteX: upload files or dropped entries into a folder the Files panel shows.
+  async function uploadToFolder({ entries = [], files = [], destPath, label, onSettled }) {
+    const { items, topLevelNames } = await collectDroppedItems(entries, files);
+    if (!items.length) {
+      onSettled?.('done');
+      return false;
+    }
+    enqueueDropJob(items, topLevelNames, 'folder', { destPath, targetLabel: label, onSettled });
+    return true;
+  }
+
   return {
+    uploadToFolder,
     showToast: (text, opts) =>
       showTransferToast(text, typeof opts === 'number' ? { autoHideMs: opts } : (opts || {})),
     hideToast: hideTransferToast,

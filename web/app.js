@@ -6,6 +6,7 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
+import { installFiles } from './files.js';
 import {
   $,
   clearCompletedUpdateVersion,
@@ -168,6 +169,7 @@ function startViewer() {
     $('displayMismatchDot').hidden = !mismatch;
     setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : prefs.fps + ' fps');
     $('qualityButton').title = t('toolbar.streamTitle');
+    $('filesButton').hidden = host?.fileBrowser !== true;
   }
 
   function refreshSound() {
@@ -608,6 +610,16 @@ function startViewer() {
     clearHideTimer: () => clearTimeout(hideTimer),
     onHostUpdate: receiveHostUpdate,
     onCodecChange: resetHevcAutoFallback,
+    showToast: (msg, ms) => transfer.showToast(msg, ms),
+  });
+  installFiles({
+    button: $('filesButton'),
+    panel,
+    content: $('panelContent'),
+    openPanel: panels.openPanel,
+    closePanel: panels.closePanel,
+    uploadToFolder: transfer.uploadToFolder,
+    touchViewer,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
   });
   const { refreshTouchMode } = installMobileUI({

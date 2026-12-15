@@ -28,6 +28,13 @@ anything it cannot attribute to the host's owner.
   interfaces over plain HTTP and is protected by a random token, per-IP rate limiting
   and HttpOnly, SameSite=Strict cookies. Use it only on networks you trust, and never
   expose it to the internet.
+- **File manager.** The viewer's Files panel lists folders and downloads files only
+  inside the host user's home folder. The host resolves every path with `realpath()`
+  and refuses `..`, absolute paths and links that lead out of the home folder. Listing
+  a folder and preparing a download are POST requests that must carry the viewer's own
+  Origin. Listing a folder allows uploads into it for 15 minutes. Each download gets a
+  random 128-bit link that expires after 30 minutes. Uploads never overwrite an
+  existing file. Set `REMOTEX_DISABLE_FILE_BROWSER=1` to turn the file manager off.
 - **Installation.** Neither the `.deb` nor the per-user installer changes firewall
   rules. The `.deb` has no install scripts and starts nothing. The per-user installer
   needs no root.

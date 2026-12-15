@@ -113,6 +113,7 @@ set(TR_LINUX_SOURCES
   src/tr_tailscale.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
+  src/transfer/tr_files.c
   ${TR_WOL_SOURCES}
   src/host/tr_host.c
   src/host/tr_host_http.c
@@ -121,6 +122,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
+  src/host/tr_host_files.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -307,6 +309,12 @@ if(BUILD_TESTING)
   target_compile_options(test_tailhttp_peer PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(test_tailhttp_peer PRIVATE tailhttp pthread)
   add_test(NAME test_tailhttp_peer COMMAND test_tailhttp_peer)
+
+  add_executable(test_files tests/test_files.c src/transfer/tr_files.c src/tr_json.c)
+  target_include_directories(test_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_definitions(test_files PRIVATE _GNU_SOURCE)
+  target_compile_options(test_files PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_files COMMAND test_files)
 
   add_executable(test_vaapi_probe tests/test_vaapi_probe.c)
   target_include_directories(test_vaapi_probe PRIVATE
