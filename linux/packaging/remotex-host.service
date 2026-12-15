@@ -1,6 +1,6 @@
 [Unit]
 Description=RemoteX remote desktop host (Xorg)
-Documentation=https://github.com/LewisOrton/tailremote
+Documentation=https://github.com/saad-git-007/remotex
 After=graphical-session.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
 # Needs the user's X session (DISPLAY / XAUTHORITY come from the session environment).
