@@ -13,12 +13,13 @@
 <rect width="512" height="512" fill="url(#tile)"/>
 <rect width="512" height="512" fill="url(#glow)"/>
 <g filter="url(#drop)" transform="translate(256 256) scale(.82) translate(-256 -256)">
-<rect x="92" y="108" width="328" height="296" rx="40" fill="url(#frame)"/>
-<circle cx="134" cy="142" r="11" fill="#E23A52"/><circle cx="170" cy="142" r="11" fill="#F0A3AE"/><circle cx="206" cy="142" r="11" fill="#F0A3AE"/>
-<rect x="114" y="176" width="284" height="206" rx="22" fill="url(#screen)"/>
+<rect x="90" y="110" width="332" height="236" rx="38" fill="url(#frame)"/>
+<rect x="114" y="134" width="284" height="188" rx="20" fill="url(#screen)"/>
+<path d="M226 346h60l8 34h-76z" fill="#EBD9DD"/>
+<rect x="170" y="374" width="172" height="30" rx="15" fill="url(#frame)"/>
 <g fill="none" stroke-width="42" stroke-linecap="round" stroke-linejoin="round">
-<path d="M189 217 235 279 189 341" stroke="url(#white)"/>
-<path d="M323 217 277 279 323 341" stroke="url(#coral)"/>
+<path d="M189 168 235 228 189 288" stroke="url(#white)"/>
+<path d="M323 168 277 228 323 288" stroke="url(#coral)"/>
 </g>
 </g>
 </svg>
