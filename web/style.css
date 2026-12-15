@@ -1058,11 +1058,24 @@ body.view-mode {
     display: none;
   }
 }
-#mouseDock {
+/*
+ * RemoteX: phone mouse dock sizing. The keyboard button sits to the right of
+ * the dock; --dock-shift moves the dock left by half the button's width plus
+ * the gap, so the two are centred as a group. The keyboard button's left edge
+ * is --dock-kb-offset from the screen centre: 89px * scale + 12px gap - shift.
+ */
+#viewer {
   --dock-scale: 1;
+  --dock-shift: 0px;
+  --dock-kb-offset: 101px;
+  --dock-kb-size: 46px;
+  --dock-kb-icon: 20px;
+  --dock-kb-lift: 16px;
+}
+#mouseDock {
   position: absolute;
   z-index: 2;
-  left: 50%;
+  left: calc(50% - var(--dock-shift));
   bottom: 0;
   transform-origin: center bottom;
   transform: translateX(-50%) scale(var(--dock-scale));
@@ -1100,13 +1113,12 @@ body.view-mode {
     background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 #dockKeyboard {
-  --dock-kb-offset: 101px;
   position: absolute;
   z-index: 2;
   left: calc(50% + var(--dock-kb-offset));
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 16px);
-  width: 46px;
-  height: 46px;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--dock-kb-lift));
+  width: var(--dock-kb-size);
+  height: var(--dock-kb-size);
   padding: 0;
   display: grid;
   place-items: center;
@@ -1132,27 +1144,44 @@ body.view-mode {
   pointer-events: none;
 }
 @media (min-width: 390px) {
-  #mouseDock {
+  #viewer {
     --dock-scale: 1.12;
-  }
-  #dockKeyboard {
     --dock-kb-offset: 112px;
   }
 }
 @media (min-width: 430px) {
-  #mouseDock {
+  #viewer {
     --dock-scale: 1.16;
-  }
-  #dockKeyboard {
     --dock-kb-offset: 116px;
+  }
+}
+/* Portrait phones and tablets have room below the picture: bigger controls. */
+@media (min-height: 560px) {
+  #viewer {
+    --dock-scale: 1.25;
+    --dock-shift: 34px;
+    --dock-kb-offset: 89px;
+    --dock-kb-size: 56px;
+    --dock-kb-icon: 26px;
+    --dock-kb-lift: 31px;
+  }
+}
+@media (min-height: 560px) and (min-width: 340px) {
+  #viewer {
+    --dock-scale: 1.4;
+    --dock-shift: 35px;
+    --dock-kb-offset: 102px;
+    --dock-kb-size: 58px;
+    --dock-kb-icon: 28px;
+    --dock-kb-lift: 39px;
   }
 }
 #dockKeyboard[hidden] {
   display: none;
 }
 #dockKeyboard .icon {
-  width: 20px;
-  height: 20px;
+  width: var(--dock-kb-icon);
+  height: var(--dock-kb-icon);
 }
 #dockKeyboard:active {
   transform: scale(0.94);
@@ -1957,11 +1986,11 @@ body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
 }
 body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
-  left: 50%;
+  left: calc(50% - var(--dock-shift));
   right: auto;
   align-items: center;
   transform: translateX(-50%);
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 90px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px * var(--dock-scale) - 10px);
 }
 #viewer:has(#connection:not([hidden])) #touchCursor {
   display: none;
