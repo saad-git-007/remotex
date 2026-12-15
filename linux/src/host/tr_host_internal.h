@@ -10,6 +10,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "tr_tailscale.h"
+#include "tr_clipboard_watch.h"
 #include "transfer/tr_transfer.h"
 #include "tailrtc.h"
 
@@ -114,6 +115,8 @@ struct tr_host {
     tr_session_t *sessions[TR_MAX_SESSIONS];
     auth_fail_entry_t auth_fails[TR_MAX_AUTH_TRACK];
     char last_session_error[256];
+
+    tr_clipboard_watch_t *clip_watch; /* RemoteX: pushes desktop copies to viewers */
 
     pthread_t reaper_thread;
     bool reaper_started;

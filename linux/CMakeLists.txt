@@ -151,6 +151,7 @@ if(REMOTEX_BACKEND STREQUAL "x11")
     src/capture/tr_capture_x11.c
     src/tr_input_x11.c
     src/tr_clipboard_x11.c
+    src/tr_clipboard_watch_x11.c
     src/tr_x11_stubs.c
     src/panel/tr_panel_x11.c
   )
@@ -162,6 +163,7 @@ else()
     src/tr_input_wayland.c
     src/tr_input_keyboard.c
     src/tr_clipboard_wayland.c
+    src/tr_clipboard_watch_stub.c
     src/tr_wayland_dnd.c
     src/tr_wayland_dnd_protocol.c
     src/tr_drop_target_hypr.c

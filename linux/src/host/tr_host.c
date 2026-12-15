@@ -421,6 +421,67 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     return host;
 }
 
+/* RemoteX: tell connected viewers that the desktop clipboard changed, in the same
+ * message format the Windows and macOS hosts use. The viewer writes it to the phone
+ * clipboard only while the viewer page has focus. */
+#define TR_CLIP_INLINE_MAX (64u * 1024u)
+#define TR_CLIP_TEXT_MAX   (2u * 1024u * 1024u)
+
+static bool clip_mime_is_text(const char *mime) {
+    return strcmp(mime, "UTF8_STRING") == 0 || strcmp(mime, "STRING") == 0 ||
+           strcmp(mime, "TEXT") == 0 || strncmp(mime, "text/plain", 10) == 0;
+}
+
+static void on_desktop_clipboard_changed(void *userdata) {
+    tr_host_t *host = (tr_host_t *)userdata;
+    bool any = false;
+    pthread_mutex_lock(&host->mu);
+    for (int i = 0; i < TR_MAX_SESSIONS && !any; ++i) {
+        tr_session_t *s = host->sessions[i];
+        any = s && s->rtc && atomic_load(&s->connected);
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (!any) return; /* nobody to tell: never read the clipboard */
+
+    char mime[128] = {0};
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (tr_clipboard_read(mime, sizeof(mime), &data, &len) != 0 || !data || len == 0) {
+        free(data);
+        return;
+    }
+    tr_jb_t jb;
+    tr_jb_init(&jb, len + 64);
+    tr_jb_obj_begin(&jb);
+    if (!clip_mime_is_text(mime)) {
+        tr_jb_kv_str(&jb, "type", "clipboard-rich");
+    } else if (len <= TR_CLIP_INLINE_MAX && memchr(data, '\0', len) == NULL) {
+        tr_jb_kv_str(&jb, "type", "clipboard-text");
+        tr_jb_key(&jb, "text");
+        tr_jb_strn(&jb, (const char *)data, len);
+    } else if (len <= TR_CLIP_TEXT_MAX) {
+        tr_jb_kv_str(&jb, "type", "clipboard-text");
+        tr_jb_key(&jb, "fetch");
+        tr_jb_bool(&jb, true);
+    } else {
+        tr_jb_free(&jb);
+        free(data);
+        return;
+    }
+    tr_jb_obj_end(&jb);
+    free(data);
+    size_t jlen = 0;
+    char *json = tr_jb_take(&jb, &jlen);
+    if (!json) return;
+    pthread_mutex_lock(&host->mu);
+    for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+        tr_session_t *s = host->sessions[i];
+        if (s && s->rtc && atomic_load(&s->connected)) tailrtc_send_datachannel(s->rtc, json, jlen);
+    }
+    pthread_mutex_unlock(&host->mu);
+    free(json);
+}
+
 int tr_host_start(tr_host_t *host) {
     if (!host) return -1;
 
@@ -487,6 +548,7 @@ int tr_host_start(tr_host_t *host) {
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
     }
+    if (!host->clip_watch) host->clip_watch = tr_clipboard_watch_start(on_desktop_clipboard_changed, host);
 
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
@@ -499,6 +561,8 @@ void tr_host_stop(tr_host_t *host) {
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     pthread_mutex_unlock(&host->mu);
+    tr_clipboard_watch_stop(host->clip_watch);
+    host->clip_watch = NULL;
     if (host->reaper_started) {
         pthread_mutex_lock(&host->reaper_mu);
         host->reaper_stop = true;
