@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx5 (2026-12-15)
 
 ### Fixed
 - Blurry picture in Chrome on Linux. Chrome there offers H.264 Main but not High, at
