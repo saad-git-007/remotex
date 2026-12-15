@@ -537,23 +537,28 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return frame ? frame.top + state.pos.y * frame.height : null;
     },
     keyTap,
-    keyCombo(modCode, keyCode) {
-      const bit = modifierBits[modCode] || 0;
+    // RemoteX: accepts one modifier code or several (e.g. ['ControlLeft', 'ShiftLeft']).
+    keyCombo(modCodes, keyCode) {
+      const codes = Array.isArray(modCodes) ? modCodes : [modCodes];
+      const bits = codes.reduce((acc, code) => acc | (modifierBits[code] || 0), 0);
+      // Ctrl or Cmd (not Alt) + V / C / X are clipboard shortcuts; Shift may be added
+      // (Ctrl+Shift+V / Ctrl+Shift+C in terminals).
+      const clipboardChord = (bits & 10) !== 0 && (bits & 4) === 0;
       const consumed = consumeLatched();
       const combo = () => {
-        const pressed = !wireHeld.has(modCode);
-        if (pressed) emitKey('down', modCode, 0);
+        const pressed = codes.filter((code) => !wireHeld.has(code));
+        for (const code of pressed) emitKey('down', code, 0);
         emitKey('down', keyCode, 0);
         emitKey('up', keyCode, 0);
-        if (pressed) emitKey('up', modCode, 0);
+        for (const code of [...pressed].reverse()) emitKey('up', code, 0);
         if (consumed.length) releaseLatchedCodes(consumed, emitKey);
       };
-      if (onBeforePaste && keyCode === 'KeyV' && (bit === 2 || bit === 8)) {
+      if (onBeforePaste && keyCode === 'KeyV' && clipboardChord) {
         paste(combo, undefined, () => {
           if (consumed.length) releaseLatchedCodes(consumed, emitKey);
         });
       }
-      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
+      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && clipboardChord) {
         enqueue(() => {
           onRemoteClipboardAction();
           combo();

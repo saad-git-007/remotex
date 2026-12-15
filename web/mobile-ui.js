@@ -230,9 +230,8 @@ export function installMobileUI({
         ]
       : isLinux
         ? [
+            // RemoteX: Super and Alt removed; the chords below cover the common needs.
             ['ControlLeft', 'Ctrl'],
-            ['MetaLeft', 'Super'],
-            ['AltLeft', 'Alt'],
             ['ShiftLeft', 'Shift'],
           ]
         : [
@@ -241,8 +240,15 @@ export function installMobileUI({
             ['MetaLeft', '⌘'],
             ['ShiftLeft', '⇧'],
           ];
-    const quickCombos =
-      isWin || isLinux
+    const quickCombos = isLinux
+      ? [
+          // RemoteX: copy, paste, terminal paste and extend-selection-left.
+          ['ControlLeft', 'KeyC', 'Ctrl+C', 'Ctrl+C'],
+          ['ControlLeft', 'KeyV', 'Ctrl+V', 'Ctrl+V'],
+          [['ControlLeft', 'ShiftLeft'], 'KeyV', 'Ctrl+⇧+V', 'Ctrl+Shift+V'],
+          ['ShiftLeft', 'ArrowLeft', '⇧+◀', 'Shift+Left arrow'],
+        ]
+      : isWin
         ? [
             ['ControlLeft', 'KeyC', '^C'],
             ['ControlLeft', 'KeyV', '^V'],
@@ -292,11 +298,12 @@ export function installMobileUI({
     addTap(topRow, 'Delete', 'Del');
 
     /* Row 2: One-shot sticky modifiers (physical keyboard order) + Copy/Paste + pinned Dismiss */
-    const botRow = el('div', null, 'keyBarRow');
+    const botRow = el('div', null, isLinux ? 'keyBarRow keyBarFit' : 'keyBarRow');
     for (const [code, label] of mods) addMod(botRow, code, label);
-    for (const [modCode, keyCode, label] of quickCombos) {
+    for (const [modCode, keyCode, label, ariaLabel] of quickCombos) {
       const b = el('button', label);
       b.type = 'button';
+      if (ariaLabel) b.setAttribute('aria-label', ariaLabel);
       preventBlur(b);
       b.onclick = () => input.keyCombo(modCode, keyCode);
       botRow.append(b);

@@ -1910,6 +1910,11 @@ body:not(.touch-mode) .touch-only {
   font-weight: 560;
   white-space: nowrap;
 }
+/* RemoteX: the Linux row mixes short modifiers and longer chords; size by label. */
+#keyBar .keyBarFit > button:not(.keyBarHide) {
+  flex: 1 1 auto;
+  padding: 0 3px;
+}
 #keyBar button[aria-pressed='true'] {
   background: rgba(59, 130, 246, 0.42);
   border-color: rgba(96, 165, 250, 0.65);
