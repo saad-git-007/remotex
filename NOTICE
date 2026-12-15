@@ -26,7 +26,9 @@ The main changes:
       - removal of remote agent instructions.
   - The terminal QR command and the encoder GPU / codec settings.
   - A per-user installer and systemd user service.
-  - Renaming of user-visible strings from TailRemote to RemoteX.
+  - Renaming of user-visible strings from TailRemote to RemoteX, and a new
+    RemoteX icon (web/icon*.svg, web/icon*.png, scripts/render-icons.py) that
+    replaces TailRemote's.
   - Isolated end-to-end tests, and CI with pinned actions.
 
 Changed lines in existing files carry a "RemoteX:" comment. The first commit in

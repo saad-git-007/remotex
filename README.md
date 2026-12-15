@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="web/icon.svg" width="112" height="112" alt="RemoteX icon" />
+
 # RemoteX
 
 **Self-hosted, low-latency remote desktop for Linux Xorg desktops.**<br />
@@ -65,6 +67,7 @@ pipeline and the browser viewer. RemoteX would not exist without that work.
 | **Terminal QR code** | Not available | `remotex qr` prints the viewer URL as a scannable code |
 | **GPU / codec choice** | First render node that works | `REMOTEX_VAAPI_DEVICE` and `REMOTEX_DISABLE_HEVC` |
 | **Install** | System package (needs root) | Per-user installer: no sudo, no system files |
+| **App icon** | TailRemote's icon | RemoteX's own icon, with Android adaptive and iPhone home-screen versions |
 | **CI** | Some third-party actions unpinned | Every action pinned to a commit SHA; Xorg and Wayland builds both tested |
 | **Platforms maintained** | macOS, Windows, Linux | Linux. The upstream macOS and Windows sources are kept unchanged but not maintained here. |
 
