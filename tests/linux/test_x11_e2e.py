@@ -169,7 +169,11 @@ def main() -> int:
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            # The viewer asks the host for at most its own screen size, so give it a screen
+            # as large as the X display. Then the only scaling left is the codec level that
+            # check 2 is about.
+            page = browser.new_page(viewport={"width": width, "height": height},
+                                    screen={"width": width, "height": height})
             errors: list[str] = []
             page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
             page.on("console", lambda m: errors.append(f"console.error: {m.text}")
@@ -190,8 +194,10 @@ def main() -> int:
                 fw, fh = stats["frameWidth"], stats["frameHeight"]
                 # Chromium offers every H.264 profile at level 3.1 (896x504 at 60 fps);
                 # the viewer must raise the level so the host streams the full screen.
-                _assert((fw, fh) == (width, height),
-                        f"stream {fw}x{fh} is not the full {width}x{height} screen")
+                # The host encodes even sizes, so an odd side loses its last pixel.
+                want_w, want_h = width - width % 2, height - height % 2
+                _assert((fw, fh) == (want_w, want_h),
+                        f"stream {fw}x{fh} is not the full {want_w}x{want_h} screen")
                 sess = (http_json(base + "/api/status").get("sessions") or [{}])[0]
                 return (f"codec={stats['codec']} {fw}x{fh} frames={stats['framesDecoded']} "
                         f"encoder={sess.get('encoder')} capture={sess.get('capture')} fps={sess.get('fps')}")
