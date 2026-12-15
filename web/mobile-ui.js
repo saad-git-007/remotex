@@ -357,5 +357,43 @@ export function installMobileUI({
     };
   }
 
+  if (touchViewer) installDockRoom(mouseDock);
+
   return { refreshTouchMode };
+}
+
+// RemoteX: the bigger mouse dock (#viewer.dock-roomy in style.css) is used only
+// when it fits in the empty band below the unzoomed picture, so it never covers
+// more of the remote desktop than the normal dock does.
+export const ROOMY_DOCK_SCALE = 1.4;
+
+export function dockFitsBelowPicture(stageWidth, stageHeight, videoWidth, videoHeight, dockHeight) {
+  if (!(stageWidth > 0 && stageHeight > 0 && videoWidth > 0 && videoHeight > 0)) return false;
+  const fit = Math.min(stageWidth / videoWidth, stageHeight / videoHeight);
+  const band = (stageHeight - videoHeight * fit) / 2;
+  return band >= dockHeight * ROOMY_DOCK_SCALE;
+}
+
+function installDockRoom(mouseDock) {
+  const viewer = $('viewer');
+  const stage = $('stage');
+  const video = $('screen');
+  if (!viewer || !stage || !video || !mouseDock) return;
+  const sync = () => {
+    // offsetHeight ignores the scale transform; 100px is the CSS height
+    // without the safe area, for while the dock is hidden.
+    const dockHeight = mouseDock.offsetHeight || 100;
+    viewer.classList.toggle(
+      'dock-roomy',
+      dockFitsBelowPicture(stage.clientWidth, stage.clientHeight, video.videoWidth,
+        video.videoHeight, dockHeight),
+    );
+  };
+  new ResizeObserver(sync).observe(stage);
+  new MutationObserver(sync).observe(mouseDock, { attributes: true, attributeFilter: ['hidden'] });
+  video.addEventListener('resize', sync);
+  video.addEventListener('loadedmetadata', sync);
+  video.addEventListener('emptied', sync);
+  window.addEventListener('resize', sync, { passive: true });
+  sync();
 }

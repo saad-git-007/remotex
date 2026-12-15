@@ -1155,19 +1155,22 @@ body.view-mode {
     --dock-kb-offset: 116px;
   }
 }
-/* Portrait phones and tablets have room below the picture: bigger controls. */
-@media (min-height: 560px) {
-  #viewer {
-    --dock-scale: 1.25;
-    --dock-shift: 34px;
-    --dock-kb-offset: 89px;
-    --dock-kb-size: 56px;
-    --dock-kb-icon: 26px;
-    --dock-kb-lift: 31px;
-  }
+/*
+ * Bigger controls when they fit in the empty band below the picture, e.g. a
+ * portrait phone showing a wide desktop. mobile-ui.js sets .dock-roomy after
+ * measuring. In landscape, or when the picture fills the screen ("Match my
+ * screen"), the dock sits over the picture and keeps the sizes above.
+ */
+#viewer.dock-roomy {
+  --dock-scale: 1.25;
+  --dock-shift: 34px;
+  --dock-kb-offset: 89px;
+  --dock-kb-size: 56px;
+  --dock-kb-icon: 26px;
+  --dock-kb-lift: 31px;
 }
-@media (min-height: 560px) and (min-width: 340px) {
-  #viewer {
+@media (min-width: 340px) {
+  #viewer.dock-roomy {
     --dock-scale: 1.4;
     --dock-shift: 35px;
     --dock-kb-offset: 102px;
@@ -1985,12 +1988,29 @@ body.touch-mode #toolbar .divider {
 body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
 }
+/*
+ * Above the mouse dock. The dock is (100px + safe area) tall before scaling,
+ * and it scales from its bottom edge. The transfer stack stays centred on the
+ * screen (it is wider than the dock), and the stats HUD moves up from the
+ * bottom-left corner in portrait, where the dock would cover it.
+ */
+body.touch-mode #viewer:has(#mouseDock:not([hidden])) {
+  --dock-top: calc((100px + env(safe-area-inset-bottom)) * var(--dock-scale) + 6px);
+}
 body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
-  left: calc(50% - var(--dock-shift));
+  left: 50%;
   right: auto;
   align-items: center;
   transform: translateX(-50%);
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px * var(--dock-scale) - 10px);
+  bottom: var(--dock-top);
+}
+@media (orientation: portrait) {
+  body.touch-mode #viewer:has(#mouseDock:not([hidden])) #statsHud {
+    bottom: var(--dock-top);
+  }
+  body.touch-mode #viewer:has(#mouseDock:not([hidden])):has(#statsHud:not([hidden])) #transferStack {
+    bottom: calc(var(--dock-top) + 38px);
+  }
 }
 #viewer:has(#connection:not([hidden])) #touchCursor {
   display: none;
