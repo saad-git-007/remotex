@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx3 (2026-12-15)
+
+### Security
+- Another local account could pass as the owner by opening the host's own
+  `https://….ts.net:7443` address on the host itself: `tailscale serve` labels such a
+  request with the owner's login. Requests from the node's own tailnet address are now
+  refused; use the panel on the host itself.
+- Another local account could forge a proxied request by sending it and closing the
+  connection at once: a closed client socket is listed in `/proc/net/tcp` as TIME_WAIT
+  with uid 0, which passed the "is this tailscaled?" check. Only ESTABLISHED sockets
+  count now. A unit test (`test_tailhttp_peer`) reproduces the old behaviour.
+- `tailscale serve` now runs in the foreground as a child of the host, so its mapping
+  exists only while the host runs. It no longer persists across crashes or reboots,
+  when another local account could bind port 7442 and receive the owner's traffic. A
+  background mapping left by an older version is replaced.
+- The panel and CLI talk to the host over a private Unix socket in
+  `$XDG_RUNTIME_DIR/remotex/` (0600, in a 0700 directory), and check that the host at the
+  other end runs as the same user, so nobody else can feed them a fake address or QR code.
+- File transfer tokens came from a clock-seeded generator when `/dev/urandom` failed.
+  They now come from the kernel CSPRNG (`getrandom`) only, and fail closed.
+
+### Added
+- A Debian package, `remotex_amd64.deb`, for Ubuntu 24.04+ and Debian 13+. It is built
+  with Debian's hardening flags and has no install scripts. Build it with
+  `linux/packaging/deb/build-deb.sh`.
+- A release workflow that builds, checks and publishes the package with SHA256SUMS and a
+  signed build-provenance attestation.
+- `SKILL.md`: a step-by-step install guide for AI coding assistants, and a copy-paste
+  prompt in the README.
 
 ### Changed
 - Phone key bar on Linux hosts: the sticky Shift key is replaced by a Ctrl+R key.
@@ -9,6 +37,13 @@
   The web manifest now lists 192 and 512 px icons and a separate full-bleed Android
   adaptive icon; the iPhone home-screen icon is full-bleed. `scripts/render-icons.py`
   renders the PNGs from the SVG sources.
+- The viewer's source link and `remotex --help` point to the RemoteX repository, as
+  AGPL-3.0 section 13 requires for a modified version.
+
+### Removed
+- Upstream's Arch / Omarchy packaging (`PKGBUILD`, the Waybar module and the old
+  `tailremote` unit and desktop files). The Arch package's install script opened the
+  firewall (`ufw allow in on tailscale0`).
 
 ## RemoteX 2.1.0-rx2 (2026-12-14)
 

@@ -19,13 +19,18 @@ The main changes:
     paste), desktop-to-phone clipboard push (linux/src/tr_clipboard_watch*.c),
     and a revised special-keys bar in the phone viewer.
   - Security hardening of the Linux host:
-      - owner-only Tailscale access;
+      - owner-only Tailscale access, and refusal of requests made from the
+        host's own tailnet address;
       - socket-owner checks for proxied and local requests;
+      - `tailscale serve` run as a foreground child of the host;
+      - a private Unix socket for the panel and CLI (linux/src/tr_local_socket.c);
       - anti-framing headers;
-      - CSPRNG-only tokens;
+      - CSPRNG-only access and file transfer tokens;
       - removal of remote agent instructions.
   - The terminal QR command and the encoder GPU / codec settings.
-  - A per-user installer and systemd user service.
+  - A per-user installer, a systemd user service and a Debian package
+    (linux/packaging/deb). Upstream's Arch packaging was removed.
+  - An install guide for AI assistants (SKILL.md).
   - Renaming of user-visible strings from TailRemote to RemoteX, and a new
     RemoteX icon (web/icon*.svg, web/icon*.png, scripts/render-icons.py) that
     replaces TailRemote's.
