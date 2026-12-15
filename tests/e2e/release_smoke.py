@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""Cross-platform pre-release E2E smoke gate for TailRemote.
+
+Verifies release-blocking invariants against a running TailRemote host
+using Headless Chrome over CDP (zero third-party Python dependencies):
+
+  1. Page & Assets  - 0 JS console.error / pageerror and 0 HTTP >= 400 responses
+  2. Video WebRTC   - inbound-rtp video framesDecoded >= 15 and
+                      frameWidth >= min(1280, expected_pixel_width)
+  3. Audio 440Hz    - inbound-rtp audio delta packets >= 20, bytes >= 1000,
+                      energy > 0.001 (or audioLevel > 0.01), and Web Audio
+                      AnalyserNode FFT peak within 440 Hz +/- 35 Hz
+  4. Binary Input   - DataChannel opens and sends a 10-byte 0x01 mouse-move frame
+                      cleanly without DataChannel error or session drop
+  5. CLI 0-JSON     - `tailremote status` exits 0 with human-readable output
+                      (local host or `--cli <path>`)
+  6. Clipboard      - Optional (`--clipboard`): `/api/clipboard` text + live
+                      paste-sync preservation (plus native HTML & PNG on local hosts)
+
+Usage:
+  python3 tests/e2e/release_smoke.py --url http://127.0.0.1:17581
+  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7443 --skip-audio-tone
+  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7443 --tone-cmd "ssh host ..."
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+if __package__:
+    from .smoke import CheckResult, is_loopback_url
+    from .smoke.audio import run_audio_smoke
+    from .smoke.cdp import CDPClient
+    from .smoke.clipboard import run_clipboard_smoke
+else:
+    from smoke import CheckResult, is_loopback_url
+    from smoke.audio import run_audio_smoke
+    from smoke.cdp import CDPClient
+    from smoke.clipboard import run_clipboard_smoke
+
+
+def find_chrome(explicit: str | None = None) -> str:
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    env_chrome = os.environ.get("CHROME")
+    if env_chrome:
+        candidates.append(env_chrome)
+
+    system = platform.system()
+    if system == "Darwin":
+        candidates.extend([
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ])
+    elif system == "Windows":
+        for root in (
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            os.environ.get("LOCALAPPDATA", ""),
+        ):
+            if not root:
+                continue
+            candidates.append(os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"))
+            candidates.append(os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
+    else:
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(found)
+
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    raise FileNotFoundError(
+        "Could not locate Chrome/Chromium executable. Set CHROME env var or pass --chrome."
+    )
+
+
+def _http_json(url: str, *, method: str = "GET", body: dict[str, Any] | None = None, origin: str | None = None) -> dict[str, Any]:
+    headers = {"Accept": "application/json"}
+    data = None
+    if origin:
+        headers["Origin"] = origin
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=8.0) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def resolve_viewer_target(url: str) -> tuple[str, Callable[[], None]]:
+    """Resolve the viewer URL and return a callback to restore local Direct Network settings."""
+    noop: Callable[[], None] = lambda: None
+    if not is_loopback_url(url):
+        return url, noop
+
+    parsed = urllib.parse.urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    try:
+        status = _http_json(f"{origin}/api/status")
+    except Exception:
+        return url, noop
+
+    if not (status.get("sameDevice") and status.get("localSettings")):
+        return url, noop
+
+    direct = status.get("direct") or {}
+    was_enabled = bool(direct.get("enabled"))
+
+    def restore() -> None:
+        if not was_enabled:
+            try:
+                _http_json(
+                    f"{origin}/api/direct",
+                    method="POST",
+                    body={"enabled": False},
+                    origin=origin,
+                )
+            except Exception:
+                pass
+
+    mutated = False
+    try:
+        if not was_enabled or not direct.get("listening"):
+            mutated = True
+            direct = _http_json(
+                f"{origin}/api/direct",
+                method="POST",
+                body={"enabled": True},
+                origin=origin,
+            )
+
+        urls = direct.get("urls") or []
+        if not urls and direct.get("port") and direct.get("token"):
+            urls = [f"http://127.0.0.1:{direct['port']}/?token={direct['token']}"]
+        if not urls:
+            raise RuntimeError(
+                "Local host has sameDevice=true and no Direct Network URLs available after enabling /api/direct."
+            )
+    except Exception:
+        if mutated:
+            restore()
+        raise
+
+    return str(urls[0]), restore
+
+
+# ---------------------------------------------------------------------------
+# Preload instrumentation injected before page scripts run
+# ---------------------------------------------------------------------------
+
+PRELOAD_SCRIPT = r"""
+(() => {
+  window.__smoke = {
+    peer: null,
+    channels: {},
+    channelErrors: [],
+    channelCloses: [],
+  };
+
+  const BasePC = window.RTCPeerConnection;
+  window.RTCPeerConnection = class SmokeRTCPeerConnection extends BasePC {
+    constructor(...args) {
+      super(...args);
+      window.__smoke.peer = this;
+    }
+    createDataChannel(label, options) {
+      const ch = super.createDataChannel(label, options);
+      window.__smoke.channels[label] = ch;
+      ch.addEventListener('error', (ev) => {
+        window.__smoke.channelErrors.push({ label, message: ev?.error?.message || String(ev?.message || ev) });
+      });
+      ch.addEventListener('close', () => {
+        window.__smoke.channelCloses.push(label);
+      });
+      return ch;
+    }
+  };
+})();
+"""
+
+
+@dataclass
+class PageDiagnostics:
+    console_errors: list[str] = field(default_factory=list)
+    page_errors: list[str] = field(default_factory=list)
+    http_errors: list[str] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def handle_event(self, method: str, params: dict[str, Any]) -> None:
+        if method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails") or {}
+            text = (details.get("exception") or {}).get("description") or details.get("text") or "Uncaught exception"
+            with self.lock:
+                self.page_errors.append(str(text).splitlines()[0][:200])
+        elif method == "Runtime.consoleAPICalled":
+            if params.get("type") == "error":
+                args = params.get("args") or []
+                parts = []
+                for a in args:
+                    if "value" in a:
+                        parts.append(str(a["value"]))
+                    elif "description" in a:
+                        parts.append(str(a["description"]))
+                msg = " ".join(parts) or "console.error"
+                with self.lock:
+                    self.console_errors.append(msg.splitlines()[0][:200])
+        elif method == "Network.responseReceived":
+            resp = params.get("response") or {}
+            status = int(resp.get("status") or 0)
+            url = str(resp.get("url") or "")
+            if status >= 400:
+                with self.lock:
+                    self.http_errors.append(f"HTTP {status} {url}")
+
+
+# ---------------------------------------------------------------------------
+# Main smoke runner
+# ---------------------------------------------------------------------------
+
+def launch_chrome(chrome_path: str, profile_dir: Path, headed: bool) -> tuple[subprocess.Popen[bytes], str]:
+    flags = [
+        chrome_path,
+        *([] if headed else ["--headless=new"]),
+        "--remote-debugging-port=0",
+        f"--user-data-dir={profile_dir}",
+        "--autoplay-policy=no-user-gesture-required",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--ignore-certificate-errors",
+        "--disable-background-timer-throttling",
+        "--window-size=1280,900",
+        "about:blank",
+    ]
+    proc = subprocess.Popen(
+        flags,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    port_file = profile_dir / "DevToolsActivePort"
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"Chrome exited unexpectedly with code {proc.returncode}")
+        if port_file.is_file():
+            try:
+                lines = port_file.read_text(encoding="utf-8").strip().splitlines()
+                if len(lines) >= 2 and lines[0].isdigit():
+                    return proc, f"ws://127.0.0.1:{lines[0]}{lines[1]}"
+            except OSError:
+                pass
+        time.sleep(0.08)
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5.0)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=3.0)
+            except Exception:
+                pass
+    raise TimeoutError("Timed out waiting for Chrome DevToolsActivePort")
+
+
+def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
+    chrome_path = find_chrome(args.chrome)
+    profile_dir = Path(tempfile.mkdtemp(prefix="tailremote-smoke-"))
+    temp_wav = profile_dir / "tone_440hz.wav"
+    chrome_proc: subprocess.Popen[bytes] | None = None
+    cdp: CDPClient | None = None
+    restore_direct: Callable[[], None] = lambda: None
+    results: list[CheckResult] = []
+
+    try:
+        target_url, restore_direct = resolve_viewer_target(args.url)
+        chrome_proc, ws_url = launch_chrome(chrome_path, profile_dir, headed=args.headed)
+        cdp = CDPClient(ws_url)
+
+        targets = cdp.call("Target.getTargets").get("targetInfos") or []
+        page_target = next((t for t in targets if t.get("type") == "page"), None)
+        if not page_target:
+            raise RuntimeError("No page target found in Chrome")
+        session_id = cdp.call(
+            "Target.attachToTarget",
+            {"targetId": page_target["targetId"], "flatten": True},
+        )["sessionId"]
+
+        diag = PageDiagnostics()
+        cdp.on_event(diag.handle_event)
+
+        cdp.call("Page.enable", session_id=session_id)
+        cdp.call("Runtime.enable", session_id=session_id)
+        cdp.call("Network.enable", session_id=session_id)
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": PRELOAD_SCRIPT}, session_id=session_id)
+
+        load_event = threading.Event()
+
+        def on_load(method: str, _params: dict[str, Any]) -> None:
+            if method == "Page.loadEventFired":
+                load_event.set()
+
+        cdp.on_event(on_load)
+        cdp.call("Page.navigate", {"url": target_url}, session_id=session_id)
+        load_event.wait(timeout=args.timeout)
+
+        # Wait for WebRTC before checking page diagnostics.
+        deadline = time.monotonic() + args.timeout
+        video_stats: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            video_stats = cdp.evaluate(
+                """(async () => {
+                  const pc = window.__smoke?.peer;
+                  if (!pc) return { state: 'no-peer' };
+                  const stats = await pc.getStats();
+                  let v = null;
+                  for (const s of stats.values()) {
+                    if (s.type === 'inbound-rtp' && s.kind === 'video') { v = s; break; }
+                  }
+                  const codec = v?.codecId ? stats.get(v.codecId)?.mimeType : null;
+                  const el = document.querySelector('video');
+                  return {
+                    state: pc.connectionState,
+                    iceState: pc.iceConnectionState,
+                    framesDecoded: v?.framesDecoded || 0,
+                    frameWidth: v?.frameWidth || el?.videoWidth || 0,
+                    frameHeight: v?.frameHeight || el?.videoHeight || 0,
+                    codec: codec || 'unknown',
+                  };
+                })()""",
+                session_id,
+            ) or {}
+            if (
+                video_stats.get("state") == "connected"
+                and (video_stats.get("framesDecoded") or 0) >= 15
+                and (video_stats.get("frameWidth") or 0) > 0
+            ):
+                break
+            time.sleep(0.25)
+
+        time.sleep(0.3)
+
+        # ---- Check 1: Page & Assets ----
+        with diag.lock:
+            n_console = len(diag.console_errors)
+            n_page = len(diag.page_errors)
+            n_http = len(diag.http_errors)
+            sample_errs = (diag.http_errors + diag.page_errors + diag.console_errors)[:3]
+        c1_ok = (n_console == 0 and n_page == 0 and n_http == 0)
+        c1_detail = f"console.error={n_console}, pageerror={n_page}, http>=400={n_http}"
+        if sample_errs:
+            c1_detail += f" ({'; '.join(sample_errs)})"
+        results.append(CheckResult("1. Page & Assets", c1_ok, c1_detail))
+
+        # ---- Check 2: Video WebRTC ----
+        expected_pixel_width = 1280
+        try:
+            display_info = cdp.evaluate(
+                """(async () => {
+                  const resp = await fetch('/api/status', { cache: 'no-store' });
+                  if (!resp.ok) return null;
+                  const data = await resp.json();
+                  const displays = Array.isArray(data?.displays) ? data.displays : [];
+                  const parts = location.pathname.split('/');
+                  const routeId = parts[1] === 'display' ? decodeURIComponent(parts[2] || '') : null;
+                  const active = (routeId && displays.find(d => d.id === routeId))
+                    || displays.find(d => d.primary)
+                    || displays[0];
+                  return active ? { pixelWidth: active.pixelWidth || active.width || 0 } : null;
+                })()""",
+                session_id,
+            ) or {}
+            pw = int(display_info.get("pixelWidth") or 0)
+            if pw > 0:
+                expected_pixel_width = pw
+        except Exception:
+            pass
+
+        min_width = min(1280, expected_pixel_width)
+        frames_decoded = int(video_stats.get("framesDecoded") or 0)
+        frame_w = int(video_stats.get("frameWidth") or 0)
+        frame_h = int(video_stats.get("frameHeight") or 0)
+        conn_state = str(video_stats.get("state") or "unknown")
+        codec = str(video_stats.get("codec") or "unknown")
+        c2_ok = conn_state == "connected" and frames_decoded >= 15 and frame_w >= min_width
+        c2_detail = (
+            f"state={conn_state}, framesDecoded={frames_decoded}, "
+            f"resolution={frame_w}x{frame_h} (minWidth>={min_width}), codec={codec}"
+        )
+        results.append(CheckResult("2. Video WebRTC", c2_ok, c2_detail))
+
+        # ---- Check 3: Audio 440Hz E2E ----
+        results.append(run_audio_smoke(cdp, session_id, args, temp_wav))
+
+        # ---- Check 4: Binary Input ----
+        dc_deadline = time.monotonic() + 8.0
+        dc_state: dict[str, Any] = {}
+        while time.monotonic() < dc_deadline:
+            dc_state = cdp.evaluate(
+                """(() => {
+                  const s = window.__smoke;
+                  return {
+                    input: s?.channels?.input?.readyState || 'missing',
+                    mouse: s?.channels?.mouse?.readyState || 'missing',
+                    conn: s?.peer?.connectionState || 'missing',
+                  };
+                })()""",
+                session_id,
+            ) or {}
+            if dc_state.get("input") == "open":
+                break
+            time.sleep(0.15)
+
+        input_res = cdp.evaluate(
+            """(async () => {
+              const s = window.__smoke;
+              const ch = s?.channels?.input;
+              if (!ch || ch.readyState !== 'open') {
+                return { ok: false, reason: 'input DataChannel not open: ' + (ch?.readyState || 'missing') };
+              }
+              const errBefore = s.channelErrors.length;
+              const closeBefore = s.channelCloses.length;
+              // 10-byte binary mouse-move frame (0x01): type(u8), mods(u8), x(u16LE), y(u16LE), seq(u32LE)
+              const buf = new ArrayBuffer(10);
+              const view = new DataView(buf);
+              view.setUint8(0, 0x01);
+              view.setUint8(1, 0x00);
+              view.setUint16(2, 32768, true);
+              view.setUint16(4, 32768, true);
+              view.setUint32(6, 1, true);
+              try {
+                ch.send(buf);
+              } catch (e) {
+                return { ok: false, reason: 'send threw: ' + (e?.message || String(e)) };
+              }
+              await new Promise(r => setTimeout(r, 350));
+              const newErrors = s.channelErrors.slice(errBefore);
+              const newCloses = s.channelCloses.slice(closeBefore);
+              const connAfter = s.peer?.connectionState || 'missing';
+              const readyAfter = ch.readyState;
+              return {
+                ok: readyAfter === 'open' && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0,
+                bytesSent: buf.byteLength,
+                opcode: '0x01',
+                channelState: readyAfter,
+                connState: connAfter,
+                errors: newErrors.length,
+                closes: newCloses.length,
+              };
+            })()""",
+            session_id,
+        ) or {}
+
+        c4_ok = bool(input_res.get("ok"))
+        if "reason" in input_res:
+            c4_detail = str(input_res["reason"])
+        else:
+            c4_detail = (
+                f"channel=input ({input_res.get('channelState')}), "
+                f"frame={input_res.get('bytesSent')}B ({input_res.get('opcode')}), "
+                f"errors={input_res.get('errors')}, conn={input_res.get('connState')}"
+            )
+        results.append(CheckResult("4. Binary Input", c4_ok, c4_detail))
+
+        # ---- Check 5: CLI 0-JSON ----
+        results.append(run_cli_smoke(args))
+
+        # ---- Check 6 (optional): Clipboard Roundtrip & Preservation ----
+        if args.clipboard:
+            results.append(run_clipboard_smoke(cdp, session_id, args.url))
+
+        return results
+    finally:
+        if cdp is not None:
+            try:
+                cdp.call("Browser.close", timeout=3.0)
+            except Exception:
+                pass
+            cdp.close()
+        if chrome_proc is not None and chrome_proc.poll() is None:
+            try:
+                chrome_proc.terminate()
+                chrome_proc.wait(timeout=5.0)
+            except Exception:
+                try:
+                    chrome_proc.kill()
+                    chrome_proc.wait(timeout=3.0)
+                except Exception:
+                    pass
+        try:
+            temp_wav.unlink(missing_ok=True)
+        except OSError:
+            pass
+        restore_direct()
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+
+def run_cli_smoke(args: argparse.Namespace) -> CheckResult:
+    """Verify `tailremote status` outputs human-readable text (never raw JSON)."""
+    if not args.cli and not is_loopback_url(args.url):
+        return CheckResult(
+            "5. CLI 0-JSON",
+            True,
+            "remote URL without --cli",
+            skipped=True,
+            status_label="SKIP",
+        )
+
+    cli_path = args.cli or shutil.which("tailremote")
+    if not cli_path:
+        return CheckResult("5. CLI 0-JSON", False, "tailremote binary not found on PATH (pass --cli)")
+
+    try:
+        proc = subprocess.run(
+            [cli_path, "status"],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+        )
+    except Exception as exc:
+        return CheckResult("5. CLI 0-JSON", False, f"failed to run {cli_path} status: {exc}")
+
+    stdout = proc.stdout or ""
+    stripped = stdout.lstrip()
+    required = ("Status:", "Displays:", "Sessions:", "Peers:")
+    missing = [token for token in required if token not in stdout]
+    is_json = stripped.startswith("{")
+    ok = proc.returncode == 0 and not is_json and not missing
+
+    if ok:
+        detail = f"exit=0, human-readable ({'/'.join(t.rstrip(':') for t in required)})"
+    else:
+        reasons = []
+        if proc.returncode != 0:
+            err_line = (proc.stderr or stdout).strip().splitlines()[:1]
+            reasons.append(f"exit={proc.returncode}" + (f" ({err_line[0][:120]})" if err_line else ""))
+        if is_json:
+            reasons.append("stdout starts with '{' (raw JSON)")
+        if missing:
+            reasons.append(f"missing {','.join(missing)}")
+        detail = "; ".join(reasons)
+    return CheckResult("5. CLI 0-JSON", ok, detail)
+
+
+def print_summary(url: str, results: list[CheckResult], elapsed_s: float, expected_checks: int) -> None:
+    print()
+    print(f"TailRemote Pre-Release E2E Smoke Gate ({url}) [{elapsed_s:.2f}s]")
+    print("-" * 92)
+    print(f"{'CHECK':<22} {'STATUS':<8} DETAILS")
+    print("-" * 92)
+    for r in results:
+        if r.status_label:
+            status = r.status_label
+        else:
+            status = "PASS" if r.passed else "FAIL"
+            if r.skipped and r.passed:
+                status = "PASS*"
+        print(f"{r.name:<22} {status:<8} {r.detail}")
+    print("-" * 92)
+    all_ok = all(r.passed for r in results) and len(results) == expected_checks
+    print(f"OVERALL: {'PASS' if all_ok else 'FAIL'} ({sum(1 for r in results if r.passed)}/{len(results)} passed)")
+    print()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="TailRemote pre-release E2E smoke gate")
+    parser.add_argument("--url", required=True, help="Viewer URL (e.g. http://127.0.0.1:17581 or https://<host>.ts.net:7443)")
+    parser.add_argument("--skip-audio-tone", action="store_true", help="Skip playing the 440Hz tone (e.g. remote host without audio playback)")
+    parser.add_argument("--clipboard", action="store_true", help="Run optional Check 6 (/api/clipboard roundtrip and preservation; mutates host clipboard)")
+    parser.add_argument("--tone-cmd", default=None, help="Custom shell command to play a 440Hz tone on the host (e.g. over SSH)")
+    parser.add_argument("--cli", default=None, help="Explicit path to tailremote CLI binary for Check 5")
+    parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Chromium executable")
+    parser.add_argument("--timeout", type=float, default=20.0, help="Connection/page timeout in seconds (default: 20)")
+    parser.add_argument("--headed", action="store_true", help="Run Chrome with a visible window for debugging")
+    args = parser.parse_args()
+
+    start = time.monotonic()
+    try:
+        results = run_smoke(args)
+    except Exception as exc:
+        print(f"\nFATAL: Smoke runner aborted: {exc}\n", file=sys.stderr)
+        return 1
+
+    elapsed = time.monotonic() - start
+    expected_checks = 6 if args.clipboard else 5
+    print_summary(args.url, results, elapsed, expected_checks)
+    return 0 if (len(results) == expected_checks and all(r.passed for r in results)) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

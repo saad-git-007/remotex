@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TailRemote
+Comment=Zero-client remote desktop over Tailscale
+Exec=/usr/bin/tailremote panel
+Icon=tailremote
+Terminal=false
+Categories=Network;RemoteAccess;
