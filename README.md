@@ -58,8 +58,6 @@ GNOME, KDE Plasma or Xfce on Xorg, plus headless machines with the Xorg dummy dr
 | Computer to control (host) | Download | Notes |
 | :--- | :--- | :--- |
 | **Linux** (Ubuntu 24.04+, Debian 13+, x86_64, Xorg session) | **[remotex_amd64.deb](https://github.com/saad-git-007/remotex/releases/latest/download/remotex_amd64.deb)** · [SHA256SUMS](https://github.com/saad-git-007/remotex/releases/latest/download/SHA256SUMS) | RemoteX. Built by GitHub Actions from the tagged source, with a signed build-provenance attestation. Other distributions: [build from source](#option-b-build-from-source). |
-| **macOS** (Apple Silicon, 13+) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (upstream) | **Upstream TailRemote**, signed by its author. Not a RemoteX build: it has none of the RemoteX changes, any device on your tailnet can connect, and it updates itself from tailremote.com. |
-| **Windows** (x64, 10 / 11) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (upstream) | **Upstream TailRemote**, as for macOS. |
 
 | Viewing device | What you need |
 | :--- | :--- |
@@ -131,7 +129,7 @@ them.
 
 ### What RemoteX leaves out
 
-- **macOS and Windows hosts.** Use upstream TailRemote for those (see [Download](#download)).
+- **macOS and Windows hosts.** RemoteX runs on Linux only.
 - **Wayland.** RemoteX can't control a GNOME or KDE Wayland session. The upstream Wayland
   backend still builds (`-DREMOTEX_BACKEND=wayland`), but RemoteX doesn't test it beyond CI.
 - **Virtual displays** on Linux. Use a real screen or the Xorg dummy driver.
