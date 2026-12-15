@@ -1,0 +1,24 @@
+Package: remotex
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: saad-git-007 <205372324+saad-git-007@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, xclip, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64 | libglib2.0-0, libva2, libva-drm2, libcurl4t64 | libcurl4
+Recommends: va-driver-all | intel-media-va-driver | mesa-va-drivers, libnotify-bin, xdg-utils
+Suggests: tailscale, gnome-session-bin
+Section: net
+Priority: optional
+Homepage: https://github.com/saad-git-007/remotex
+Description: browser and phone remote desktop for Linux Xorg desktops
+ RemoteX streams a Linux Xorg desktop (GNOME, KDE Plasma, Xfce, or a
+ headless dummy screen) to any web browser over WebRTC, with hardware
+ H.264/HEVC encoding through VA-API or NVENC. It publishes the viewer on
+ your Tailscale tailnet with "tailscale serve" and only lets in the
+ Tailscale account that owns the machine. Scan the QR code from the panel
+ or "remotex qr" to open the desktop on a phone; no viewer app is needed.
+ .
+ After installing, start it for your user with:
+   systemctl --user enable --now remotex-host.service
+ .
+ RemoteX is a modified version of TailRemote by Lewis Orton, under the
+ GNU Affero General Public License v3.0.

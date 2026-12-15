@@ -1,0 +1,100 @@
+name: Release
+
+# Builds the Linux .deb from a version tag (v2.1.0-rx3 style), attests its build
+# provenance and publishes a GitHub release with the package and SHA256SUMS.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Third-party actions are pinned to full commit SHAs.
+jobs:
+  build:
+    name: Build Linux .deb
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag matches the source version
+        run: |
+          VERSION="$(sed -n 's/.*set(TAILREMOTE_VERSION "\(.*\)").*/\1/p' linux/CMakeLists.txt)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match linux/CMakeLists.txt version ${VERSION}" >&2
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config dpkg-dev libssl-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxtst-dev libxfixes-dev libxdamage-dev libxrandr-dev \
+            libwayland-dev libwayland-bin wayland-protocols
+
+      - name: Build the .deb
+        run: linux/packaging/deb/build-deb.sh build-out
+
+      - name: Install it and check it runs
+        run: |
+          sudo apt-get install -y ./build-out/remotex_*.deb
+          remotex --version | grep -q "${VERSION}"
+          sudo apt-get remove -y remotex
+
+      - name: Name the release files and write notes
+        run: |
+          mkdir -p release
+          cp build-out/remotex_*.deb release/remotex_amd64.deb
+          (cd release && sha256sum remotex_amd64.deb > SHA256SUMS)
+          awk -v h="## RemoteX ${VERSION} " 'index($0, h) == 1 {on=1; next} on && /^## / {exit} on' \
+            CHANGELOG.md > release/NOTES.md
+          test -s release/NOTES.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          retention-days: 7
+
+  publish:
+    name: Attest and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/remotex_amd64.deb
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            cat release/NOTES.md
+            echo
+            echo "### Verify the download"
+            echo
+            echo '```bash'
+            echo 'sha256sum -c SHA256SUMS'
+            echo "gh attestation verify remotex_amd64.deb --repo ${GITHUB_REPOSITORY}"
+            echo '```'
+          } > notes.md
+          gh release create "${GITHUB_REF_NAME}" release/remotex_amd64.deb release/SHA256SUMS \
+            --repo "${GITHUB_REPOSITORY}" --title "RemoteX ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag

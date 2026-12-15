@@ -44,6 +44,42 @@ jobs:
           ./build-x11/remotex --version | grep -q 'linux/x11'
           ./build-x11/remotex --help | grep -q 'remotex qr'
 
+  linux-deb:
+    name: Linux .deb package (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config dpkg-dev libssl-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxtst-dev libxfixes-dev libxdamage-dev libxrandr-dev \
+            libwayland-dev libwayland-bin wayland-protocols
+
+      - name: Build the .deb (hardened flags, unit tests)
+        run: linux/packaging/deb/build-deb.sh dist
+
+      - name: Install it and check the installed files
+        run: |
+          sudo apt-get install -y ./dist/remotex_*.deb
+          remotex --version | grep -q 'linux/x11'
+          test -f /usr/share/remotex/web/index.html
+          test -f /usr/lib/systemd/user/remotex-host.service
+          if dpkg-deb --ctrl-tarfile dist/remotex_*.deb | tar -t | grep -qE 'preinst|postinst|prerm|postrm|config'; then
+            echo "the package must not run maintainer scripts" >&2; exit 1
+          fi
+          sudo apt-get remove -y remotex
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remotex-deb
+          path: dist/remotex_*.deb
+          retention-days: 14
+
   linux-wayland:
     name: Linux host · upstream Wayland backend (Arch)
     runs-on: ubuntu-latest

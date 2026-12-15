@@ -1,0 +1,18 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: RemoteX
+Upstream-Contact: https://github.com/saad-git-007/remotex/issues
+Source: https://github.com/saad-git-007/remotex
+Comment: RemoteX is a modified version of TailRemote
+ (https://github.com/LewisOrton/tailremote) by Lewis Orton. The full
+ modification notice is in /usr/share/doc/remotex/NOTICE.
+
+Files: *
+Copyright: 2026 Lewis Orton (TailRemote)
+           2026 saad-git-007 (RemoteX changes)
+License: AGPL-3.0
+
+Files: shared/TailOpus.c
+Copyright: 2001-2011 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin,
+           Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding,
+           Erik de Castro Lopo
+License: BSD-3-Clause
