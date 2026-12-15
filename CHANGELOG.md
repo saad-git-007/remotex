@@ -12,9 +12,10 @@
 - Distorted video (smearing, ghosting, doubled text that grows until the next keyframe)
   on Intel GPUs where the HuC firmware isn't loaded, e.g. Tiger Lake Iris Xe on Ubuntu
   22.04. The driver then offers HEVC only on its low-power entrypoint in constant-QP
-  mode, and those P-frames decode wrongly. RemoteX no longer offers HEVC in that mode, so
-  viewers get H.264, which that path encodes correctly. `REMOTEX_FORCE_HEVC=1` restores
-  the old behaviour.
+  mode, and those P-frames decode wrongly. On Intel's iHD driver, RemoteX no longer uses
+  that mode for HEVC. It uses the GPU's regular encoder if it has one; otherwise viewers
+  get H.264, which that path encodes correctly. Other drivers are unaffected.
+  `REMOTEX_FORCE_HEVC=1` restores the old behaviour.
 
 ## RemoteX 2.1.0-rx3 (2026-12-15)
 

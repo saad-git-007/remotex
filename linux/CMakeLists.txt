@@ -308,6 +308,18 @@ if(BUILD_TESTING)
   target_link_libraries(test_tailhttp_peer PRIVATE tailhttp pthread)
   add_test(NAME test_tailhttp_peer COMMAND test_tailhttp_peer)
 
+  add_executable(test_vaapi_probe tests/test_vaapi_probe.c)
+  target_include_directories(test_vaapi_probe PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/encoder"
+    "${TR_SHARED_DIR}"
+  )
+  target_compile_definitions(test_vaapi_probe PRIVATE _GNU_SOURCE)
+  target_compile_options(test_vaapi_probe PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_vaapi_probe PRIVATE dl pthread)
+  add_test(NAME test_vaapi_probe COMMAND test_vaapi_probe)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(

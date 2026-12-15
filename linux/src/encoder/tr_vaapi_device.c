@@ -155,9 +155,18 @@ static bool display_has_profile(const vaapi_libs_t *l, VADisplay dpy, VAProfile 
     return false;
 }
 
+/*
+ * skip_lp_cqp (RemoteX): never pick the low-power entrypoint when it offers
+ * only constant QP; the regular entrypoint is still tried. *out_skipped_lp_cqp
+ * is set when that is the reason nothing (or something else) was picked.
+ */
 static bool probe_profile_entrypoint(const vaapi_libs_t *l, VADisplay dpy,
-                                     VAProfile profile, VAEntrypoint *out_ep,
-                                     uint32_t *out_rc, uint32_t *out_packed) {
+                                     VAProfile profile, bool skip_lp_cqp,
+                                     VAEntrypoint *out_ep, uint32_t *out_rc,
+                                     uint32_t *out_packed, bool *out_skipped_lp_cqp) {
+    if (out_skipped_lp_cqp) {
+        *out_skipped_lp_cqp = false;
+    }
     if (!display_has_profile(l, dpy, profile)) {
         return false;
     }
@@ -223,6 +232,13 @@ static bool probe_profile_entrypoint(const vaapi_libs_t *l, VADisplay dpy,
             packed = attribs[2].value;
         }
 
+        if (skip_lp_cqp && order[k] == VAEntrypointEncSliceLP && rc == VA_RC_CQP) {
+            if (out_skipped_lp_cqp) {
+                *out_skipped_lp_cqp = true;
+            }
+            continue;
+        }
+
         if (rc == VA_RC_CQP) {
             if (!has_fallback) {
                 has_fallback = true;
@@ -260,33 +276,34 @@ static bool probe_profile_entrypoint(const vaapi_libs_t *l, VADisplay dpy,
 }
 
 /*
- * RemoteX: some drivers offer HEVC only on the low-power (VDENC) entrypoint
- * with constant-QP rate control. Intel's iHD driver does this when the HuC
- * firmware isn't loaded, which is the kernel default up to Tiger Lake
- * (i915.enable_guc unset). In that state its HEVC P-frames decode with
- * corruption that grows until the next keyframe (seen on Iris Xe with iHD
- * 22.3.1), while H.264 on the same path is clean. Don't offer HEVC there, so
- * viewers negotiate H.264, unless another GPU encodes HEVC properly.
- * REMOTEX_FORCE_HEVC=1 offers it anyway.
+ * RemoteX: Intel's iHD driver offers HEVC on the low-power (VDENC) entrypoint
+ * with constant-QP rate control only when the HuC firmware isn't loaded,
+ * which is the kernel default up to Tiger Lake (i915.enable_guc unset). In
+ * that state its HEVC P-frames decode with corruption that grows until the
+ * next keyframe (seen on Iris Xe with iHD 22.3.1), while H.264 on the same
+ * path is clean. So for HEVC on iHD, low-power + CQP is never picked: the
+ * regular entrypoint is used if it can encode HEVC, otherwise the GPU isn't
+ * used for HEVC and viewers negotiate H.264 (or HEVC on another GPU).
+ * Other drivers are not affected. REMOTEX_FORCE_HEVC=1 turns this off.
  */
-static bool hevc_config_is_reliable(const char *dev_path, VAEntrypoint ep, uint32_t rc) {
-    if (ep != VAEntrypointEncSliceLP || rc != VA_RC_CQP) {
-        return true;
-    }
+static bool hevc_skip_lp_cqp(const char *vendor) {
     const char *force = getenv("REMOTEX_FORCE_HEVC");
     if (force && force[0] && strcmp(force, "0") != 0) {
-        return true;
+        return false;
     }
-    static bool warned = false;
-    if (!warned) {
-        warned = true;
-        fprintf(stderr,
-                "RemoteX: not using %s for HEVC: its driver encodes HEVC only in low-power "
-                "constant-QP mode, which produces corrupted frames (on Intel: the HuC "
-                "firmware isn't loaded; set i915 enable_guc=2). H.264 is unaffected. "
-                "REMOTEX_FORCE_HEVC=1 overrides this.\n", dev_path);
+    return vendor && strstr(vendor, "Intel iHD driver") != NULL;
+}
+
+static void warn_hevc_lp_cqp_skipped(const char *dev_path) {
+    static int warned = 0;
+    if (__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED)) {
+        return;
     }
-    return false;
+    fprintf(stderr,
+            "RemoteX: not using %s for HEVC: Intel's iHD driver offers HEVC here only in "
+            "low-power constant-QP mode, which produces corrupted frames, because the HuC "
+            "firmware isn't loaded (set i915 enable_guc=2). H.264 is unaffected. "
+            "REMOTEX_FORCE_HEVC=1 overrides this.\n", dev_path);
 }
 
 bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264_profile_idc,
@@ -370,14 +387,17 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
             continue;
         }
 
+        bool skip_lp_cqp = codec == TR_CODEC_HEVC && hevc_skip_lp_cqp(vendor);
+        bool skipped_lp_cqp = false;
         for (int c = 0; c < num_candidates; c++) {
             VAEntrypoint ep = VAEntrypointEncSlice;
             uint32_t rc = VA_RC_CBR;
             uint32_t packed = 0;
-            if (probe_profile_entrypoint(l, dpy, candidates[c], &ep, &rc, &packed)) {
-                if (codec == TR_CODEC_HEVC && !hevc_config_is_reliable(dev_path, ep, rc)) {
-                    continue;
-                }
+            bool skipped = false;
+            bool ok = probe_profile_entrypoint(l, dpy, candidates[c], skip_lp_cqp,
+                                               &ep, &rc, &packed, &skipped);
+            skipped_lp_cqp = skipped_lp_cqp || skipped;
+            if (ok) {
                 *out_fd      = fd;
                 *out_dpy     = dpy;
                 *out_profile = candidates[c];
@@ -386,6 +406,9 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
                 *out_packed  = packed;
                 return true;
             }
+        }
+        if (skipped_lp_cqp) {
+            warn_hevc_lp_cqp_skipped(dev_path);
         }
 
         l->vaTerminate(dpy);

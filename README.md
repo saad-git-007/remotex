@@ -108,7 +108,7 @@ them.
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
 | **QR code in a terminal** | Not available | `remotex qr` prints the viewer address as a QR code |
-| **GPU and codec choice** | First render node that works | `REMOTEX_VAAPI_DEVICE` pins the GPU, `REMOTEX_DISABLE_HEVC` offers H.264 only. HEVC is not offered when the driver can only encode it in a mode known to corrupt frames. |
+| **GPU and codec choice** | First render node that works | `REMOTEX_VAAPI_DEVICE` pins the GPU, `REMOTEX_DISABLE_HEVC` offers H.264 only. HEVC is not offered when Intel's driver can only encode it in a mode known to corrupt frames. |
 | **Install** | Arch package | Debian/Ubuntu `.deb`, or a per-user installer that needs no root |
 | **App icon** | TailRemote's | RemoteX's own, with Android adaptive and iPhone home-screen versions |
 
@@ -250,7 +250,7 @@ Settings go in `~/.config/remotex/env`, one `KEY=value` per line. Apply changes 
 | `REMOTEX_ALLOWED_LOGINS` | Extra Tailscale logins allowed to connect, comma-separated. The host owner is always allowed. |
 | `REMOTEX_VAAPI_DEVICE` | Pin the encoder to one GPU, e.g. `/dev/dri/renderD129` or `129`. |
 | `REMOTEX_DISABLE_HEVC=1` | Offer H.264 only, e.g. when the only HEVC-capable GPU is slow. |
-| `REMOTEX_FORCE_HEVC=1` | Offer HEVC even when the driver can only encode it in low-power constant-QP mode (see [Status and limitations](#status-and-limitations)). |
+| `REMOTEX_FORCE_HEVC=1` | Offer HEVC even when Intel's iHD driver can only encode it in low-power constant-QP mode (see [Status and limitations](#status-and-limitations)). |
 
 | Command | Description |
 | :--- | :--- |
