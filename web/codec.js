@@ -122,6 +122,21 @@ export async function supportsEfficientHEVC(hostCodecs, receiverCodecs, display,
   return w * h >= minAcceptablePixels;
 }
 
+async function offerWithoutH264Profiles(pc, { transceiver, codecs } = {}, ids) {
+  if (!transceiver?.setCodecPreferences || !codecs?.length) return null;
+  const left = (c) => c.mimeType.toLowerCase() === 'video/h264' &&
+    ids.some((id) => (c.sdpFmtpLine || '').toLowerCase().includes('profile-level-id=' + id.toLowerCase()));
+  const kept = codecs.filter((c) => !left(c));
+  if (kept.length === codecs.length) return null;
+  try {
+    transceiver.setCodecPreferences(kept);
+    return await pc.createOffer();
+  } catch {
+    try { transceiver.setCodecPreferences(codecs); } catch {}
+    return null;
+  }
+}
+
 function applyH264LevelUpgrades(sdp, replacements) {
   if (!replacements.size) return sdp;
   return sdp.split('\r\n').map((line) =>
@@ -151,8 +166,10 @@ function applyHEVCLevelUpgrade(sdp, h265PTs, verifiedLevel) {
   }).join('\r\n');
 }
 
-export async function setViewerOffer(pc, display, fps, codec) {
-  const offer = await pc.createOffer();
+// codecPrefs: { transceiver, codecs } -- the video transceiver and the codec list the
+// caller gave its setCodecPreferences(), so H.264 profiles that fall short can be left out.
+export async function setViewerOffer(pc, display, fps, codec, codecPrefs = {}) {
+  let offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
@@ -164,22 +181,21 @@ export async function setViewerOffer(pc, display, fps, codec) {
   const { pixelWidth: width, pixelHeight: height } = display;
   const replacements = new Map();
   let h264Work = Promise.resolve();
-  if (wantH264) {
-    const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
-    const targetIdx = levels.findIndex(([, frame, second]) => blocks <= frame && blocks * fps <= second);
-    const maxIdx = targetIdx === -1 ? levels.length - 1 : targetIdx;
-    const targetLevel = levels[maxIdx][0];
-
-    // Chrome's default H.264 offer advertises 720p30 even on 4K60 hardware.
-    // Check the actual decoder for every offered profile and raise each level it can
-    // handle. All of them matter: the host picks High, then Main, then Constrained
-    // Baseline before it looks at levels. Chrome on Linux offers Main but not High, so a
-    // Main left at level 3.1 beat a raised Constrained Baseline and capped the stream at
-    // 896x504 for a 1080p60 screen.
-    const profileIDs = new Set(offer.sdp.split('\r\n')
-      .filter((line) => line.startsWith('a=fmtp:') && line.includes('packetization-mode=1'))
-      .map((line) => /profile-level-id=([0-9a-f]{6})\b/i.exec(line)?.[1])
-      .filter(Boolean));
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const targetIdx = levels.findIndex(([, frame, second]) => blocks <= frame && blocks * fps <= second);
+  const maxIdx = targetIdx === -1 ? levels.length - 1 : targetIdx;
+  const targetLevel = levels[maxIdx][0];
+  // Chrome's default H.264 offer advertises 720p30 even on 4K60 hardware.
+  // Check the actual decoder for every offered profile and raise each level it can
+  // handle. All of them matter: the host picks High, then Main, then Constrained
+  // Baseline before it looks at levels. Chrome on Linux offers Main but not High, so a
+  // Main left at level 3.1 beat a raised Constrained Baseline and capped the stream at
+  // 896x504 for a 1080p60 screen.
+  const profileIDs = new Set(wantH264 ? offer.sdp.split('\r\n')
+    .filter((line) => line.startsWith('a=fmtp:') && line.includes('packetization-mode=1'))
+    .map((line) => /profile-level-id=([0-9a-f]{6})\b/i.exec(line)?.[1])
+    .filter(Boolean) : []);
+  if (profileIDs.size) {
     h264Work = Promise.all([...profileIDs].map(async (id) => {
       const currentLevel = parseInt(id.slice(-2), 16);
       if (currentLevel >= targetLevel) return;
@@ -200,16 +216,29 @@ export async function setViewerOffer(pc, display, fps, codec) {
     }));
   }
 
+  const hevcWork = wantH265 && /^a=rtpmap:\d+\s+(?:H265|HEVC)\/90000\b/im.test(offer.sdp)
+    ? probeHEVCLevel(display, fps, normalizedCodec === 'AUTO')
+    : Promise.resolve(null);
+
+  const [, verifiedHEVCLevel] = await Promise.all([h264Work, hevcWork]);
+
+  // Each profile was raised on its own decoder check, so one can end up below another,
+  // e.g. Main stuck at 4.0 while Constrained Baseline reached 4.2. The host would still
+  // pick Main for its profile rank and shrink the stream, so leave such profiles out.
+  // Levels above what the screen needs count as the screen's level.
+  const reached = new Map([...profileIDs].map((id) => [id,
+    Math.min(parseInt((replacements.get(id) ?? id).slice(-2), 16), targetLevel)]));
+  const best = Math.max(0, ...reached.values());
+  const shortfall = [...reached].filter(([, level]) => level < best).map(([id]) => id);
+  if (shortfall.length) {
+    offer = await offerWithoutH264Profiles(pc, codecPrefs, shortfall) ?? offer;
+  }
+
   const h265PTs = new Set(
     wantH265
       ? [...offer.sdp.matchAll(/^a=rtpmap:(\d+)\s+(?:H265|HEVC)\/90000\b/gim)].map((m) => m[1])
       : []
   );
-  const hevcWork = h265PTs.size
-    ? probeHEVCLevel(display, fps, normalizedCodec === 'AUTO')
-    : Promise.resolve(null);
-
-  const [, verifiedHEVCLevel] = await Promise.all([h264Work, hevcWork]);
 
   const sdpWithH264 = applyH264LevelUpgrades(offer.sdp, replacements);
   const sdpWithBoth = applyHEVCLevelUpgrade(sdpWithH264, h265PTs, verifiedHEVCLevel);

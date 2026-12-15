@@ -621,6 +621,7 @@ export function initSession({
       const autoHEVC = effectiveCodec === 'auto' &&
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, prefs.fps);
       const preferred = codecName(effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec);
+      let codecPrefs = {};
       if (localCodecs.length && transceiver.setCodecPreferences) {
         const priority = (c) => {
           const name = codecName(c.mimeType);
@@ -630,10 +631,12 @@ export function initSession({
           return preferred === 'H264' && fmtp.includes('profile-level-id=6400') &&
             fmtp.includes('packetization-mode=1') ? 0 : 1;
         };
-        transceiver.setCodecPreferences([...localCodecs].sort((a, b) => priority(a) - priority(b)));
+        const ordered = [...localCodecs].sort((a, b) => priority(a) - priority(b));
+        transceiver.setCodecPreferences(ordered);
+        codecPrefs = { transceiver, codecs: ordered };
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
+      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, codecPrefs);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
