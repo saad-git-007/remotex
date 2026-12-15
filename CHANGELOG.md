@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+- Bigger phone mouse controls. On portrait phones and tablets, where there is room below
+  the picture, the left and right buttons, the scroll wheel and the keyboard button are
+  about 40% larger, and the keyboard icon goes from 20 to 28 px. The mouse and the
+  keyboard button are centred together so they still fit a 320 px wide screen. Phones in
+  landscape keep the old size, because there the controls sit over the picture.
+
 ### Fixed
 - No video when built against OpenSSL 3.0.2 (Ubuntu 22.04): the viewer connected but
   stayed black, and mouse and keyboard input stopped with it. TailRTC re-armed its SRTP
