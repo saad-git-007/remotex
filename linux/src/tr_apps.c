@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -244,11 +245,13 @@ int tr_app_exec_argv(const char *exec, char *buf, size_t cap, char **argv, int m
 
 /* ------------------------------------------------------------ listing */
 
-bool tr_program_exists(const char *name) {
+/* Where `name` runs from: itself when it has a slash, else the first match in $PATH. */
+static bool find_program(const char *name, char *out, size_t cap) {
     if (!name || !name[0]) return false;
     struct stat st;
     if (strchr(name, '/')) {
-        return stat(name, &st) == 0 && S_ISREG(st.st_mode) && access(name, X_OK) == 0;
+        if (stat(name, &st) != 0 || !S_ISREG(st.st_mode) || access(name, X_OK) != 0) return false;
+        return snprintf(out, cap, "%s", name) < (int)cap;
     }
     const char *path = getenv("PATH");
     if (!path || !path[0]) path = "/usr/local/bin:/usr/bin:/bin";
@@ -259,12 +262,18 @@ bool tr_program_exists(const char *name) {
         if (n > 0 && n < 512) {
             char full[1024];
             snprintf(full, sizeof(full), "%.*s/%s", (int)n, p, name);
-            if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && access(full, X_OK) == 0) return true;
+            if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && access(full, X_OK) == 0)
+                return snprintf(out, cap, "%s", full) < (int)cap;
         }
         if (!colon) break;
         p = colon + 1;
     }
     return false;
+}
+
+bool tr_program_exists(const char *name) {
+    char full[1024];
+    return find_program(name, full, sizeof(full));
 }
 
 /* The program an Exec runs, past an "env VAR=value ..." prefix. */
@@ -414,6 +423,83 @@ bool tr_apps_find(const char *id, const char *desktop, tr_app_t *out) {
     return wk.found;
 }
 
+/* ------------------------------------------------------------ snap apps */
+
+static const char *g_snap_bin = "/snap/bin";
+
+void tr_apps_set_snap_bin(const char *dir) { g_snap_bin = dir && dir[0] == '/' ? dir : "/snap/bin"; }
+
+static bool snap_part_ok(const char *s, size_t n, bool snap_name) {
+    if (n == 0 || n > 64 || s[0] == '-') return false;
+    for (size_t i = 0; i < n; ++i) {
+        char c = s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+                  (snap_name ? c == '_' : (c >= 'A' && c <= 'Z'));
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static bool new_uuid(char out[37]) {
+    int fd = open("/proc/sys/kernel/random/uuid", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ssize_t n = read(fd, out, 36);
+        close(fd);
+        if (n == 36) {
+            out[36] = '\0';
+            return true;
+        }
+    }
+    unsigned char b[16];
+    if (getrandom(b, sizeof(b), 0) != (ssize_t)sizeof(b)) return false;
+    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40);
+    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80);
+    snprintf(out, 37, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2],
+             b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return true;
+}
+
+bool tr_app_snap_scope(const char *program, char *unit, size_t cap) {
+    char path[1024];
+    if (!unit || cap == 0 || !find_program(program, path, sizeof(path))) return false;
+    size_t bin = strlen(g_snap_bin);
+    if (strncmp(path, g_snap_bin, bin) != 0 || path[bin] != '/' || strchr(path + bin + 1, '/')) return false;
+    /* /snap/bin/<command> links to /usr/bin/snap; an alias links to another command there. */
+    char cmd[256], link[1024];
+    if (snprintf(cmd, sizeof(cmd), "%s", path + bin + 1) >= (int)sizeof(cmd)) return false;
+    for (int hop = 0;; ++hop) {
+        char entry[1400];
+        snprintf(entry, sizeof(entry), "%s/%s", g_snap_bin, cmd);
+        ssize_t n = readlink(entry, link, sizeof(link) - 1);
+        if (n <= 0) return false;
+        link[n] = '\0';
+        const char *base = strrchr(link, '/');
+        if (base && strcmp(base + 1, "snap") == 0) break;
+        if (hop > 0 || base || snprintf(cmd, sizeof(cmd), "%s", link) >= (int)sizeof(cmd)) return false;
+    }
+    /* "<snap>" is app <snap> of snap <snap> and "<snap>.<app>" app <app>; a parallel
+     * install "<snap>_<key>" keeps its key in the snap's part only. */
+    const char *dot = strchr(cmd, '.');
+    size_t snap_len = dot ? (size_t)(dot - cmd) : strlen(cmd);
+    const char *app = dot ? dot + 1 : cmd;
+    size_t app_len = dot ? strlen(app) : strcspn(cmd, "_");
+    char id[37];
+    if (!snap_part_ok(cmd, snap_len, true) || !snap_part_ok(app, app_len, false) || !new_uuid(id)) return false;
+    int n = snprintf(unit, cap, "snap.%.*s.%.*s-%s.scope", (int)snap_len, cmd, (int)app_len, app, id);
+    return n > 0 && (size_t)n < cap;
+}
+
+/* systemd-run reaches the user's systemd through its private socket, whatever
+ * session bus the display gives its apps. */
+static bool user_systemd_reachable(void) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || rt[0] != '/' || !tr_program_exists("systemd-run")) return false;
+    char sock[700];
+    struct stat st;
+    snprintf(sock, sizeof(sock), "%s/systemd/private", rt);
+    return stat(sock, &st) == 0 && S_ISSOCK(st.st_mode);
+}
+
 /* ------------------------------------------------------------ launching */
 
 static const char *base_name(const char *path) {
@@ -464,9 +550,11 @@ int tr_app_launch_argv(const tr_app_t *app, int slot, const char *home, char *bu
     if ((firefox || chrome) && home && home[0] == '/') {
         /* Snap browsers can only write under ~/snap/<name>/common. */
         const char *snap = NULL;
-        if (firefox && access("/snap/bin/firefox", X_OK) == 0) snap = "firefox";
-        if (chrome && strncmp(prog_name, "chromium", 8) == 0 && access("/snap/bin/chromium", X_OK) == 0)
-            snap = "chromium";
+        char snap_cmd[600];
+        snprintf(snap_cmd, sizeof(snap_cmd), "%s/firefox", g_snap_bin);
+        if (firefox && access(snap_cmd, X_OK) == 0) snap = "firefox";
+        snprintf(snap_cmd, sizeof(snap_cmd), "%s/chromium", g_snap_bin);
+        if (chrome && strncmp(prog_name, "chromium", 8) == 0 && access(snap_cmd, X_OK) == 0) snap = "chromium";
         char dir[768];
         if (snap) snprintf(dir, sizeof(dir), "%s/snap/%s/common/remotex/display-%d", home, snap, slot);
         else snprintf(dir, sizeof(dir), "%s/.local/share/remotex/displays/%d/%s", home, slot, prog_name);
@@ -505,6 +593,17 @@ int tr_app_launch_argv(const tr_app_t *app, int slot, const char *home, char *bu
         } else {
             return -1;
         }
+    }
+    /* A snap gets its scope made first (systemd-run then runs it in place, same pid). */
+    static const char *const scope_run[] = {"systemd-run", "--user", "--scope", "--quiet", "--collect"};
+    char unit[300];
+    if (!app->terminal && user_systemd_reachable() && tr_app_snap_scope(exec_argv[prog], unit, sizeof(unit))) {
+        int n = snprintf(extra + used, extra_cap - used, "--unit=%s", unit);
+        if (n < 0 || (size_t)n + 1 > extra_cap - used) return -1;
+        for (size_t k = 0; k < sizeof(scope_run) / sizeof(*scope_run); ++k) argv[out++] = (char *)scope_run[k];
+        argv[out++] = extra + used;
+        used += (size_t)n + 1;
+        argv[out++] = (char *)"--";
     }
     for (int i = 0; i < argc; ++i) {
         if (out + nadded + 1 >= max_argv) return -1;

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Snap apps open on extra displays.** Firefox and Chromium installed as snaps (as on
+  Ubuntu) didn't open on an extra display: nothing appeared. A snap app only starts in a
+  systemd scope of its own, which `snap run` asks for over the session bus, and an extra
+  display's apps have a bus of their own without systemd on it. RemoteX now makes the
+  scope first (`systemd-run --user --scope`), and the app still uses the display's bus
+  and its own browser profile for that display. Other apps start as before.
+
 ## RemoteX 2.1.0-rx10 (2026-12-16)
 
 ### Added
