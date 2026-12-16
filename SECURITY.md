@@ -33,8 +33,12 @@ anything it cannot attribute to the host's owner.
   and refuses `..`, absolute paths and links that lead out of the home folder. Listing
   a folder and preparing a download are POST requests that must carry the viewer's own
   Origin. Listing a folder allows uploads into it for 15 minutes. Each download gets a
-  random 128-bit link that expires after 30 minutes. Uploads never overwrite an
-  existing file. Set `REMOTEX_DISABLE_FILE_BROWSER=1` to turn the file manager off.
+  random 128-bit link that expires after 30 minutes; cancelling a download makes its
+  link useless at once. A folder is sent as a ZIP file made while it downloads, with
+  nothing written to disk. Links inside it are followed only to regular files in the
+  home folder, checked on the opened file rather than its path, and a download that can't
+  be completed is cut off so it isn't mistaken for a whole one. Uploads never overwrite
+  an existing file. Set `REMOTEX_DISABLE_FILE_BROWSER=1` to turn the file manager off.
 - **Installation.** Neither the `.deb` nor the per-user installer changes firewall
   rules. The `.deb` has no install scripts and starts nothing. The per-user installer
   needs no root.

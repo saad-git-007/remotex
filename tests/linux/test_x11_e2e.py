@@ -21,6 +21,9 @@ as the viewer, and checks:
      directory, and the viewer page sends anti-framing headers (optionally: another
      local user is refused, --other-user)
  11. `remotex qr` prints a QR code that decodes back to the viewer URL
+ 12. Files panel: list, download and upload; paths and links out of home are refused
+ 13. Files panel: a folder downloads as a ZIP file, the transfer rows report progress,
+     and a running download can be followed and cancelled
 
 Nothing here touches $DISPLAY of the calling session, Tailscale, or real settings.
 
@@ -30,6 +33,7 @@ Usage: python3 tests/linux/test_x11_e2e.py --bin linux/build/remotex [--display 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -41,6 +45,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 PRELOAD = r"""
@@ -297,6 +302,13 @@ def main() -> int:
                 return f"saved {saved.name} ({saved.stat().st_size} bytes)"
             check("8. File upload to Downloads", upload_test)
 
+            def transfer_row(name):
+                row = page.locator(".tqRow", has_text=name).last
+                page.wait_for_function(
+                    "n => [...document.querySelectorAll('.tqRow.status-done')].some(r => r.textContent.includes(n))",
+                    arg=name, timeout=10000)
+                return row.inner_text()
+
             def file_browser_test():
                 docs = home / "Documents"
                 docs.mkdir(exist_ok=True)
@@ -350,11 +362,100 @@ def main() -> int:
                 page.locator('.filesRow[data-name="from-viewer.txt"]').wait_for(timeout=10000)
                 saved = docs / "from-viewer.txt"
                 _assert(saved.read_text() == "uploaded into Documents", "upload content differs")
+                row = transfer_row("from-viewer.txt")
+                _assert("↑" in row and "✓" in row and "23 B" in row, f"upload row: {row!r}")
 
                 page.keyboard.press("Escape")
                 return ("listed Home and Documents, downloaded remote.txt, uploaded into Documents; "
                         ".., /etc, link out of home and cross-origin refused")
             check("12. File browser", file_browser_test)
+
+            def folder_zip_test():
+                top = home / "Project"
+                (top / "src" / "empty").mkdir(parents=True)
+                (top / "src" / "main.c").write_text("int main(void) { return 0; }\n" * 2000)
+                (top / ".hidden").write_text("kept")
+                (top / "سلام 1.bin").write_bytes(os.urandom(3_000_000))
+                (top / "outside").symlink_to(tmp / "outside")
+                big = home / "big.bin"
+                big.write_bytes(os.urandom(1 << 20) * 80)   # over the 64 MB the page fetches itself
+
+                page.evaluate("document.getElementById('filesButton').click()")
+                page.locator(".filesCrumb").first.click()
+                page.locator('.filesRow[data-name="Project"]').wait_for(timeout=8000)
+
+                # Ticking a folder selects it without opening it.
+                page.locator('.filesRow[data-name="Project"] .filesCheck').click()
+                button = page.locator(".filesActions .filesPrimary", has_text="Download")
+                _assert(button.inner_text() == "Download ZIP", f"button says {button.inner_text()!r}")
+                with page.expect_download(timeout=15000) as dl_info:
+                    button.click()
+                dl = dl_info.value
+                _assert(dl.suggested_filename == "Project.zip", f"name {dl.suggested_filename!r}")
+                with zipfile.ZipFile(dl.path()) as z:
+                    _assert(z.testzip() is None, "damaged ZIP")
+                    got = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+                    folders = {n for n in z.namelist() if n.endswith("/")}
+                want = {f"Project/{p.relative_to(top)}": p.read_bytes()
+                        for p in top.rglob("*") if p.is_file() and not p.is_symlink()}
+                _assert(got == want, f"ZIP has {sorted(got)}, expected {sorted(want)}")
+                _assert(folders == {"Project/", "Project/src/", "Project/src/empty/"}, f"folders {folders}")
+                row = transfer_row("Project.zip")
+                _assert("↓" in row and "✓" in row and "1 left out" in row, f"download row: {row!r}")
+
+                # A big file goes through the browser's own downloader; the host reports progress.
+                page.locator('.filesRow[data-name="big.bin"]').click()
+                with page.expect_download(timeout=30000) as dl_info:
+                    button.click()
+                path = dl_info.value.path()
+                _assert(Path(path).read_bytes() == big.read_bytes(), "big file differs")
+                row = transfer_row("big.bin")
+                _assert("✓" in row and "80.0 MB" in row, f"big row: {row!r}")
+
+                # Keyboard: Space selects a folder, Enter opens it.
+                folder = page.locator('.filesRow[data-name="Project"]')
+                folder.focus()
+                page.keyboard.press("Space")
+                _assert(folder.get_attribute("aria-selected") == "true", "Space didn't select the folder")
+                page.keyboard.press("Enter")
+                page.locator('.filesRow[data-name="src"]').wait_for(timeout=8000)
+                page.keyboard.press("Escape")
+
+                # Progress and cancel, as the viewer uses them, with a client that stops reading.
+                def post(endpoint, body, origin=base):
+                    return http_json(base + f"/api/files/{endpoint}", "POST", body, origin=origin)
+                token = post("fetch", {"path": "big.bin"})["token"]
+                progress = base + f"/api/files/progress?token={token}"
+                _assert(http_json(progress)["state"] == "waiting", "should be waiting")
+                with urllib.request.urlopen(base + f"/api/files/download?token={token}", timeout=10) as r:
+                    r.read(1 << 20)
+                    st = wait_until(lambda: (lambda p: p if p["queued"] else None)(http_json(progress)),
+                                    5, what="a running download")
+                    _assert(st["state"] == "running" and 0 < st["sent"] < st["total"] == 80 << 20, f"{st}")
+                    try:
+                        post("cancel", {"token": token}, origin="https://evil.example")
+                        raise Fail("cancel from another origin was allowed")
+                    except urllib.error.HTTPError as e:
+                        _assert(e.code == 403, f"cross-origin cancel -> {e.code}")
+                    _assert(post("cancel", {"token": token})["state"] == "cancelled", "not cancelled")
+                    try:
+                        rest = len(r.read())
+                    except (ConnectionResetError, http.client.IncompleteRead) as e:
+                        rest = len(getattr(e, "partial", b""))
+                    _assert(rest < 79 << 20, "cancelled download was sent in full")
+                try:
+                    urllib.request.urlopen(base + f"/api/files/download?token={token}", timeout=10)
+                    raise Fail("a cancelled link still works")
+                except urllib.error.HTTPError as e:
+                    _assert(e.code == 404, f"cancelled link -> {e.code}")
+                for path, want_code in (("escape", 403), ("..", 400), ("big.bin", 400), ("missing", 404)):
+                    try:
+                        post("fetch", {"path": path, "zip": True})
+                        raise Fail(f"ZIP of {path!r} was allowed")
+                    except urllib.error.HTTPError as e:
+                        _assert(e.code == want_code, f"ZIP of {path!r} -> {e.code}, expected {want_code}")
+                return f"Project.zip with {len(got)} files, 80 MB file, progress and cancel ok"
+            check("13. Folder ZIP and progress", folder_zip_test)
 
             check("1. Page errors", lambda: (_assert(not errors, "; ".join(errors[:5])), "none")[-1])
             browser.close()
@@ -474,7 +575,7 @@ def main() -> int:
     for name, ok, detail in sorted(results):
         ok_all &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<{width_name}}  {detail}")
-    return 0 if ok_all and len(results) == 12 else 1
+    return 0 if ok_all and len(results) == 13 else 1
 
 
 def _status_ok(base):

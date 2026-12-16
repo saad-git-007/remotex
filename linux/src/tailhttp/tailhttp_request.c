@@ -501,6 +501,7 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
     conn->chunked = req->chunked;
     conn->body_complete = (!req->chunked && req->content_length <= 0);
     conn->is_head = (strcmp(req->method, "HEAD") == 0);
+    conn->http10 = !is_http11;
     return PARSE_OK;
 }
 

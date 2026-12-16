@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Folder downloads. Tick a folder in the **Files** panel and press **Download ZIP**: the
+  host packs it while it downloads, so nothing is written to its disk and the download
+  starts straight away. Files and folders can be ticked together. Hidden files are
+  included; links to other folders, links out of the home folder and unreadable items are
+  left out and counted. Folders of up to 200,000 items, files over 4 GiB and names in any
+  language work. If something goes wrong part-way the browser reports a failed download
+  instead of keeping half a file. This adds zlib as a dependency.
+- A progress bar for every download and upload, with the percentage, the size so far and
+  in total, the speed and the time left. Downloads can be cancelled, as uploads could.
+  Files and folders up to 64 MB are counted as they arrive; for bigger ones, which the
+  browser downloads itself, the host reports what has been received. Transfers started
+  from the Files panel always show their bar; before, a small upload only showed a note
+  once it had finished. With reduced motion turned on, the bar doesn't animate.
+
+### Changed
+- In the Files panel, every row has a tick box. Clicking a folder's name still opens it;
+  on a keyboard, Enter opens a folder and Space ticks it.
+
 ## RemoteX 2.1.0-rx6 (2026-12-15)
 
 ### Added

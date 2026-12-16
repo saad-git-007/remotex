@@ -52,13 +52,44 @@ void tr_transfer_abort_upload(tr_transfer_t *t, tr_upload_handle_t *h);
  * Returns 0 on success, -1 on failure (unlinking temp file on error). */
 int tr_transfer_finish_upload(tr_transfer_t *t, tr_upload_handle_t *h);
 
-/* Download token registry */
+/* Download token registry. RemoteX: folder registers a folder, which is sent as a ZIP file. */
 bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
-                                   const char *display_name,
+                                   const char *display_name, bool folder, uint64_t total,
                                    char *token_out, size_t token_cap);
 bool tr_transfer_lookup_download(tr_transfer_t *t, const char *token,
                                  char *path_out, size_t path_cap,
-                                 char *name_out, size_t name_cap);
+                                 char *name_out, size_t name_cap, bool *folder_out);
+
+/*
+ * RemoteX: how far a download has got. The host records it while sending, and the viewer
+ * asks for it, because a page can't see the progress of a download the browser makes.
+ */
+typedef enum {
+    TR_DOWNLOAD_WAITING = 0, /* the browser hasn't asked for it yet */
+    TR_DOWNLOAD_RUNNING,
+    TR_DOWNLOAD_DONE,
+    TR_DOWNLOAD_FAILED,
+    TR_DOWNLOAD_CANCELLED,
+} tr_download_state_t;
+
+typedef struct {
+    tr_download_state_t state;
+    uint64_t total;  /* bytes of the file, or of all the files in the folder */
+    uint64_t read;   /* how many of those have been read */
+    uint64_t sent;   /* bytes of the response given to the network */
+    uint64_t queued; /* of those, not acknowledged yet */
+} tr_download_progress_t;
+
+/* Start counting. Returns an id for the calls below, so a repeated request for the same
+ * link can't disturb the newer one's progress. 0 if the token is unknown. */
+uint32_t tr_transfer_download_start(tr_transfer_t *t, const char *token);
+/* Returns false when the download was cancelled and must stop. */
+bool tr_transfer_download_update(tr_transfer_t *t, const char *token, uint32_t run,
+                                 uint64_t read, uint64_t sent, uint64_t queued);
+void tr_transfer_download_finish(tr_transfer_t *t, const char *token, uint32_t run, bool ok);
+bool tr_transfer_download_progress(tr_transfer_t *t, const char *token, tr_download_progress_t *out);
+/* Stop a download and make its link useless. */
+bool tr_transfer_download_cancel(tr_transfer_t *t, const char *token);
 
 /* Clipboard bridge (calls tr_clipboard_read / tr_clipboard_write from tr_input.h) */
 char *tr_transfer_clipboard_get_text(tr_transfer_t *t);

@@ -561,6 +561,12 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+    if ((strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/files/progress") == 0) ||
+        (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/cancel") == 0)) {
+        tr_host_handle_files_progress(host, conn, req);
+        return;
+    }
+
     if (strncmp(req->path, "/api/", 5) == 0) {
         tailhttp_send_error(conn, 404, "Endpoint not implemented", NULL, false);
         return;

@@ -767,7 +767,7 @@ body.view-mode {
   color: #ffffff;
 }
 #transferQueue {
-  width: min(340px, calc(100vw - 28px));
+  width: min(380px, calc(100vw - 28px));
   border-radius: 14px;
   background: rgba(18, 18, 22, 0.84);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
@@ -878,29 +878,87 @@ body.view-mode {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.1);
 }
+.tqArrow {
+  margin-right: 4px;
+}
+/* The bar is full width and slides in from the left, so only its transform changes. */
 .tqTrack {
-  height: 4px;
+  position: relative;
+  height: 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
   overflow: hidden;
 }
 .tqFill {
-  height: 100%;
-  width: 0%;
+  position: absolute;
+  inset: 0;
   border-radius: 999px;
-  background: #60a5fa;
-  transition: width 0.12s linear;
+  background: linear-gradient(90deg, #2563eb, #3b82f6 45%, #7dd3fc);
+  transform: translateX(-100%);
+  overflow: hidden;
+}
+.tqFill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.5) 50%, transparent 70%);
+  opacity: 0;
+}
+.tqRow.indeterminate .tqFill {
+  right: 65%;
+  transform: none;
 }
 .tqRow.status-done .tqFill {
-  background: #34d399;
+  background: linear-gradient(90deg, #059669, #34d399);
 }
 .tqRow.status-error .tqFill,
 .tqRow.status-cancelled .tqFill {
   background: #f87171;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .tqRow:not(.indeterminate) .tqFill {
+    transition: transform 0.35s linear;
+  }
+  .tqRow.status-done .tqFill {
+    transition-duration: 0.2s;
+  }
+  .tqRow.status-running .tqFill::after {
+    opacity: 1;
+    animation: tqSheen 1.5s linear infinite;
+  }
+  .tqRow.indeterminate .tqFill {
+    animation: tqSlide 1.3s ease-in-out infinite;
+  }
+  .tqRow.status-done .tqPct {
+    animation: tqPop 0.35s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+}
+@keyframes tqSheen {
+  from {
+    transform: translateX(-60%);
+  }
+  to {
+    transform: translateX(70%);
+  }
+}
+@keyframes tqSlide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@keyframes tqPop {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
 .tqMeta {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   font-size: 11px;
@@ -911,6 +969,28 @@ body.view-mode {
 }
 .tqRow.status-error .tqMeta {
   color: #fca5a5;
+}
+.tqMetaLeft {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.tqPct {
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f4f4f5;
+}
+.tqPct:empty {
+  display: none;
+}
+.tqRow.status-done .tqPct {
+  color: #34d399;
+}
+.tqSize {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tqMetaRight {
   flex: none;
@@ -2144,7 +2224,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 }
 .filesRow {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  grid-template-columns: 30px 18px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   padding: 7px 8px;
@@ -2162,6 +2242,30 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 }
 .filesRow[aria-selected='true'] {
   background: var(--accent-soft);
+}
+/* A tick box that fills the row's height, so it's easy to hit next to a folder's name. */
+.filesCheck {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  margin: -7px -6px -7px -8px;
+}
+.filesCheck::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  border-radius: 5px;
+}
+.filesCheck:hover::before {
+  border-color: var(--accent);
+}
+.filesRow[aria-selected='true'] .filesCheck::before {
+  border-color: var(--accent);
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230b1220' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
 }
 .filesIcon {
   width: 16px;
@@ -2207,10 +2311,15 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
     display: none;
   }
   .filesRow {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-columns: 38px 18px minmax(0, 1fr) auto;
     padding: 10px 8px;
   }
+  .filesCheck {
+    margin: -10px -6px -10px -8px;
+  }
+  /* On its own line, so a longer Download label can't move the list under a finger. */
   .filesHidden {
+    flex-basis: 100%;
     margin-left: 0;
   }
 }

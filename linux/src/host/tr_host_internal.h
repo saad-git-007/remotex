@@ -182,3 +182,7 @@ void tr_host_handle_download(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 /* tr_host_files.c (RemoteX file browser) */
 void tr_host_handle_files_list(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_files_fetch(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+void tr_host_handle_files_progress(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+/* RemoteX: send a registered file, or a folder as a ZIP file made while it is sent. */
+void tr_host_send_download(tr_host_t *host, tailhttp_conn_t *conn, const char *token,
+                           const char *abs_path, bool folder, const char *extra_headers);

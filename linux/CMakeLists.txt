@@ -28,6 +28,7 @@ pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib) # RemoteX: folder downloads
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
 
 set(TR_WL_GENERATED_HDRS "")
@@ -114,6 +115,7 @@ set(TR_LINUX_SOURCES
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   src/transfer/tr_files.c
+  src/transfer/tr_zip.c
   ${TR_WOL_SOURCES}
   src/host/tr_host.c
   src/host/tr_host_http.c
@@ -208,6 +210,7 @@ target_link_libraries(remotex PRIVATE
   tailopus
   tailhttp
   PkgConfig::WAYLAND_CLIENT
+  PkgConfig::ZLIB
   dl
   pthread
   m
@@ -316,6 +319,12 @@ if(BUILD_TESTING)
   target_compile_options(test_files PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_files COMMAND test_files)
 
+  add_executable(test_zip tests/test_zip.c src/transfer/tr_zip.c src/transfer/tr_files.c src/tr_json.c)
+  target_include_directories(test_zip PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_definitions(test_zip PRIVATE _GNU_SOURCE)
+  target_compile_options(test_zip PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_zip PRIVATE PkgConfig::ZLIB)
+
   add_executable(test_vaapi_probe tests/test_vaapi_probe.c)
   target_include_directories(test_vaapi_probe PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -335,6 +344,12 @@ if(BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_tailhttp_contract.py"
         --host $<TARGET_FILE:tailhttp_test_host>
+    )
+    add_test(
+      NAME test_zip
+      COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_zip.py"
+        --bin $<TARGET_FILE:test_zip>
     )
   endif()
 endif()

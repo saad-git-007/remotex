@@ -1,5 +1,6 @@
 // RemoteX file browser: a Files panel that lists folders on the remote computer, copies
-// files from this device into the folder shown, and downloads remote files to this device.
+// files from this device into the folder shown, and downloads remote files and folders (as
+// ZIP files) to this device. Progress is shown in the transfers list.
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { formatBytes } from './transfer-queue.js';
@@ -79,7 +80,7 @@ function icon(pathData) {
   return svg;
 }
 
-export function installFiles({ button, panel, content, openPanel, closePanel, uploadToFolder, touchViewer, showToast }) {
+export function installFiles({ button, panel, content, openPanel, closePanel, uploadToFolder, download, touchViewer, showToast }) {
   if (!button) return { refresh() {} };
   let state = null;       // { path, absPath, home, writable, entries, truncated }
   let selected = new Set();
@@ -133,22 +134,17 @@ export function installFiles({ button, panel, content, openPanel, closePanel, up
     });
   }
 
-  async function download(names) {
-    for (const name of names) {
-      try {
-        const res = await api('/api/files/fetch', 'POST', { path: joinPath(state.path, name) });
-        const link = document.createElement('a');
-        link.href = '/api/files/download?token=' + encodeURIComponent(res.token);
-        link.download = res.name || name;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        // Browsers drop rapid back-to-back downloads; space them out.
-        if (names.length > 1) await new Promise((r) => setTimeout(r, 400));
-      } catch (err) {
-        showToast?.(err.message || t('files.downloadFailed'), 5000);
-      }
-    }
+  function entryNamed(name) {
+    return state?.entries.find((e) => e.name === name);
+  }
+
+  function downloadEntries(names) {
+    const items = names.map(entryNamed).filter(Boolean)
+      .map((e) => ({ name: e.name, path: joinPath(state.path, e.name), dir: e.dir, size: e.size }));
+    if (!items.length) return;
+    download(items);
+    selected = new Set();
+    render();
   }
 
   async function load(path, { keepSelection = false } = {}) {
@@ -237,10 +233,10 @@ export function installFiles({ button, panel, content, openPanel, closePanel, up
     }
     const dl = el('button', 'filesPrimary', selected.size > 1
       ? t('files.downloadCount', { count: selected.size })
-      : t('files.download'));
+      : t(entryNamed([...selected][0])?.dir ? 'files.downloadZip' : 'files.download'));
     dl.type = 'button';
     dl.disabled = selected.size === 0;
-    dl.onclick = () => download([...selected]);
+    dl.onclick = () => downloadEntries([...selected]);
     actions.append(dl);
 
     const hiddenToggle = el('label', 'filesHidden');
@@ -268,8 +264,24 @@ export function installFiles({ button, panel, content, openPanel, closePanel, up
       row.setAttribute('role', 'option');
       row.tabIndex = 0;
       row.dataset.name = entry.name;
-      const isSel = !entry.dir && selected.has(entry.name);
+      const isSel = selected.has(entry.name);
       row.setAttribute('aria-selected', String(isSel));
+      const toggle = () => {
+        if (selected.has(entry.name)) selected.delete(entry.name);
+        else selected.add(entry.name);
+        render();
+      };
+      // Clicking a folder opens it, so selecting one needs its own target. The row itself
+      // says whether it's selected; the keyboard selects with Space.
+      const check = el('span', 'filesCheck');
+      check.title = t('files.select', { name: entry.name });
+      check.setAttribute('aria-hidden', 'true');
+      check.onclick = (e) => {
+        e.stopPropagation();
+        toggle();
+      };
+      check.ondblclick = (e) => e.stopPropagation();
+      row.append(check);
       row.append(icon(entry.dir ? ICON_FOLDER : ICON_FILE));
       row.append(el('span', 'filesName', entry.name));
       row.append(el('span', 'filesSize', entry.dir ? '' : formatBytes(entry.size)));
@@ -278,9 +290,7 @@ export function installFiles({ button, panel, content, openPanel, closePanel, up
         if (entry.dir) {
           load(joinPath(state.path, entry.name));
         } else {
-          if (selected.has(entry.name)) selected.delete(entry.name);
-          else selected.add(entry.name);
-          render();
+          toggle();
         }
       };
       row.onclick = activate;
@@ -288,13 +298,15 @@ export function installFiles({ button, panel, content, openPanel, closePanel, up
         if (entry.dir) return;
         selected.add(entry.name);
         render();
-        download([entry.name]);
+        downloadEntries([entry.name]);
       };
       row.onkeydown = (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          focusName = entry.dir ? null : entry.name;
-          activate();
+          const open = entry.dir && e.key === 'Enter';
+          focusName = open ? null : entry.name;
+          if (open) activate();
+          else toggle();
         }
       };
       list.append(row);
