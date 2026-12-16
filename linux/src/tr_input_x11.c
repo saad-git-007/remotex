@@ -11,6 +11,7 @@
  */
 
 #include "tr_input.h"
+#include "tr_grid.h"
 #include "tr_input_keycodes.h"
 #include "tr_proc.h"
 #include "x11/tr_x11.h"
@@ -58,7 +59,17 @@ enum {
 struct tr_input {
     pthread_mutex_t lock;
     Display *dpy;
+    char xname[64];             /* the X server dpy is on; "" = $DISPLAY */
     bool xtest_ok;
+
+    /* "All displays": one input per tile, and which tile gets what. */
+    bool grid;
+    tr_grid_layout_t layout;
+    struct tr_input *tiles[TR_GRID_MAX];
+    int hover;                  /* tile under the pointer */
+    int active;                 /* tile that gets keys: the last one clicked */
+    int press_tile;             /* tile a held button went down on, or -1 */
+    uint32_t grid_buttons;
 
     char target_name[64];
     tr_x11_monitor_t mon;
@@ -132,18 +143,20 @@ static void fake_key_locked(struct tr_input *in, uint32_t evdev, bool down) {
     XTestFakeKeyEvent(in->dpy, evdev + TR_X11_KEYCODE_OFFSET, down ? True : False, CurrentTime);
 }
 
-tr_input_t *tr_input_create_for_display(const char *display_id) {
-    struct tr_input *in = (struct tr_input *)calloc(1, sizeof(*in));
-    if (!in) return NULL;
-    if (pthread_mutex_init(&in->lock, NULL) != 0) {
-        free(in);
-        return NULL;
+static void release_all_locked(struct tr_input *in);
+static void scratch_restore_locked(struct tr_input *in);
+
+/* Connects to the X server that shows display_id (see tr_x11_open_for). */
+static void connect_locked(struct tr_input *in, const char *display_id) {
+    in->xtest_ok = false;
+    in->xkb_ok = false;
+    in->mon_valid = false;
+    if (!tr_x11_server_for(display_id, in->xname, sizeof(in->xname))) {
+        in->xname[0] = '\0';
+        fprintf(stderr, "[input] %s isn't running: no input there\n", display_id ? display_id : "?");
+        return;
     }
-    in->inhibit_pid = -1;
-    if (display_id && display_id[0]) {
-        snprintf(in->target_name, sizeof(in->target_name), "%s", display_id);
-    }
-    in->dpy = tr_x11_open();
+    in->dpy = tr_x11_open_for(display_id);
     if (in->dpy) {
         int ev = 0, err = 0, maj = 0, min = 0;
         in->xtest_ok = XTestQueryExtension(in->dpy, &ev, &err, &maj, &min) ? true : false;
@@ -157,6 +170,75 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         refresh_monitor_locked(in, true);
     } else {
         fprintf(stderr, "[input] cannot open X display: remote input disabled\n");
+    }
+}
+
+/* Lets go of everything held on the current server, then closes the connection. */
+static void disconnect_locked(struct tr_input *in) {
+    if (!in->dpy) return;
+    if (!tr_x11_lost(in->dpy)) {
+        release_all_locked(in);
+        scratch_restore_locked(in);
+        if (in->xtest_ok) XTestGrabControl(in->dpy, False);
+        XSync(in->dpy, False);
+    }
+    tr_x11_close(in->dpy);
+    in->dpy = NULL;
+    in->xtest_ok = false;
+    in->xkb_ok = false;
+    in->mon_valid = false;
+    in->held_buttons = 0;
+    memset(in->pressed_keys, 0, sizeof(in->pressed_keys));
+    in->synth_mods = 0;
+    for (int i = 0; i < TR_SCRATCH_SLOTS; ++i) {
+        in->scratch[i].kc = 0;
+        in->scratch[i].ks = NoSymbol;
+    }
+}
+
+static void grid_leave_locked(struct tr_input *in) {
+    for (int i = 0; i < TR_GRID_MAX; ++i) {
+        if (in->tiles[i]) tr_input_destroy(in->tiles[i]);
+        in->tiles[i] = NULL;
+    }
+    in->grid = false;
+    in->grid_buttons = 0;
+    in->press_tile = -1;
+}
+
+static void grid_enter_locked(struct tr_input *in) {
+    grid_leave_locked(in);
+    disconnect_locked(in);
+    in->grid = true;
+    in->hover = 0;
+    in->active = 0;
+    in->press_tile = -1;
+    if (!tr_grid_layout_current(&in->layout)) {
+        memset(&in->layout, 0, sizeof(in->layout));
+        fprintf(stderr, "[input] fewer than two displays: no input on the grid\n");
+        return;
+    }
+    for (int i = 0; i < in->layout.count; ++i) {
+        in->tiles[i] = tr_input_create_for_display(in->layout.tiles[i].id);
+    }
+}
+
+tr_input_t *tr_input_create_for_display(const char *display_id) {
+    struct tr_input *in = (struct tr_input *)calloc(1, sizeof(*in));
+    if (!in) return NULL;
+    if (pthread_mutex_init(&in->lock, NULL) != 0) {
+        free(in);
+        return NULL;
+    }
+    in->inhibit_pid = -1;
+    in->press_tile = -1;
+    if (display_id && display_id[0]) {
+        snprintf(in->target_name, sizeof(in->target_name), "%s", display_id);
+    }
+    if (tr_grid_is_id(display_id)) {
+        grid_enter_locked(in);
+    } else {
+        connect_locked(in, display_id);
     }
     return in;
 }
@@ -173,8 +255,55 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
     } else {
         in->target_name[0] = '\0';
     }
+    if (tr_grid_is_id(in->target_name)) {
+        /* Also re-reads the layout after displays come or go. */
+        grid_enter_locked(in);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
+    if (in->grid) grid_leave_locked(in);
+    /* Another X server (an extra display), or this one went away: reconnect. */
+    char xname[64];
+    bool running = tr_x11_server_for(in->target_name, xname, sizeof(xname));
+    if (!running) {
+        disconnect_locked(in);
+        in->xname[0] = '\0';
+    } else if (!in->dpy || strcmp(xname, in->xname) != 0 || tr_x11_lost(in->dpy)) {
+        disconnect_locked(in);
+        connect_locked(in, in->target_name);
+    }
     refresh_monitor_locked(in, true);
     pthread_mutex_unlock(&in->lock);
+}
+
+/* ---- "All displays" routing --------------------------------------------- */
+
+static struct tr_input *grid_tile(struct tr_input *in, int k) {
+    return (k >= 0 && k < in->layout.count) ? in->tiles[k] : NULL;
+}
+
+/* Keys go to the tile last clicked; whatever was held on the old one is let go. */
+static void grid_set_active_locked(struct tr_input *in, int k) {
+    if (k == in->active || k < 0 || k >= in->layout.count) return;
+    struct tr_input *old = grid_tile(in, in->active);
+    if (old) tr_input_release_all(old);
+    in->active = k;
+}
+
+static void grid_move_locked(struct tr_input *in, double nx, double ny) {
+    double lx = 0.5, ly = 0.5;
+    int k;
+    if (in->press_tile >= 0) {
+        /* A drag stays on the display it started on. */
+        k = in->press_tile;
+        tr_grid_to_tile(&in->layout, k, nx, ny, &lx, &ly);
+    } else {
+        k = tr_grid_hit(&in->layout, nx, ny, &lx, &ly);
+        if (k < 0) return;
+        in->hover = k;
+    }
+    struct tr_input *t = grid_tile(in, k);
+    if (t) tr_input_mouse_move(t, lx, ly);
 }
 
 static void stop_inhibit_locked(struct tr_input *in) {
@@ -193,19 +322,13 @@ static void stop_inhibit_locked(struct tr_input *in) {
     }
 }
 
-static void scratch_restore_locked(struct tr_input *in);
-
 void tr_input_destroy(tr_input_t *in) {
     if (!in) return;
     tr_input_release_all(in);
     pthread_mutex_lock(&in->lock);
     stop_inhibit_locked(in);
-    scratch_restore_locked(in);
-    if (in->dpy) {
-        if (in->xtest_ok) XTestGrabControl(in->dpy, False);
-        XCloseDisplay(in->dpy);
-        in->dpy = NULL;
-    }
+    grid_leave_locked(in);
+    disconnect_locked(in);
     pthread_mutex_unlock(&in->lock);
     pthread_mutex_destroy(&in->lock);
     free(in);
@@ -221,7 +344,9 @@ void tr_input_mouse_move(tr_input_t *in, double nx, double ny) {
     if (ny > 1.0) ny = 1.0;
 
     pthread_mutex_lock(&in->lock);
-    if (in->dpy && in->xtest_ok) {
+    if (in->grid) {
+        grid_move_locked(in, nx, ny);
+    } else if (in->dpy && in->xtest_ok) {
         refresh_monitor_locked(in, false);
         if (in->mon_valid) {
             int x = in->mon.x + (int)lround(nx * (double)(in->mon.width - 1));
@@ -238,7 +363,23 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     unsigned btn = dom_button_to_x(button_index);
     if (btn == 0) return;
     pthread_mutex_lock(&in->lock);
-    if (in->dpy && in->xtest_ok) {
+    if (in->grid) {
+        uint32_t bit = 1u << button_index;
+        if (down) {
+            if (in->press_tile < 0) {
+                in->press_tile = in->hover;
+                grid_set_active_locked(in, in->hover);
+            }
+            in->grid_buttons |= bit;
+            struct tr_input *t = grid_tile(in, in->press_tile);
+            if (t) tr_input_mouse_button(t, button_index, true);
+        } else {
+            struct tr_input *t = grid_tile(in, in->press_tile >= 0 ? in->press_tile : in->hover);
+            if (t) tr_input_mouse_button(t, button_index, false);
+            in->grid_buttons &= ~bit;
+            if (!in->grid_buttons) in->press_tile = -1;
+        }
+    } else if (in->dpy && in->xtest_ok) {
         uint32_t bit = 1u << button_index;
         if (down) in->held_buttons |= bit;
         else in->held_buttons &= ~bit;
@@ -274,7 +415,10 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy > 10000.0) dy = 10000.0;
 
     pthread_mutex_lock(&in->lock);
-    if (in->dpy && in->xtest_ok) {
+    if (in->grid) {
+        struct tr_input *t = grid_tile(in, in->press_tile >= 0 ? in->press_tile : in->hover);
+        if (t) tr_input_mouse_wheel(t, dx, dy);
+    } else if (in->dpy && in->xtest_ok) {
         /* X buttons: 4 = up, 5 = down, 6 = left, 7 = right. DOM: +dy scrolls down. */
         if (dy != 0.0) wheel_clicks_locked(in, &in->wheel_acc_y, dy, 4, 5);
         if (dx != 0.0) wheel_clicks_locked(in, &in->wheel_acc_x, dx, 6, 7);
@@ -310,7 +454,10 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
     if (k == 0) return;
 
     pthread_mutex_lock(&in->lock);
-    if (in->dpy && in->xtest_ok) {
+    if (in->grid) {
+        struct tr_input *t = grid_tile(in, in->active);
+        if (t) tr_input_key(t, dom_code, down, mods);
+    } else if (in->dpy && in->xtest_ok) {
         if (is_modifier(k)) {
             fake_key_locked(in, k, down);
             key_set(in->pressed_keys, k, down);
@@ -512,6 +659,12 @@ static void scratch_restore_locked(struct tr_input *in) {
 void tr_input_type_text(tr_input_t *in, const char *utf8) {
     if (!in || !utf8 || !utf8[0]) return;
     pthread_mutex_lock(&in->lock);
+    if (in->grid) {
+        struct tr_input *t = grid_tile(in, in->active);
+        if (t) tr_input_type_text(t, utf8);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     if (!in->dpy || !in->xtest_ok) {
         pthread_mutex_unlock(&in->lock);
         return;
@@ -591,6 +744,19 @@ void tr_input_type_text(tr_input_t *in, const char *utf8) {
 void tr_input_release_all(tr_input_t *in) {
     if (!in) return;
     pthread_mutex_lock(&in->lock);
+    release_all_locked(in);
+    pthread_mutex_unlock(&in->lock);
+}
+
+static void release_all_locked(struct tr_input *in) {
+    if (in->grid) {
+        for (int i = 0; i < in->layout.count; ++i) {
+            if (in->tiles[i]) tr_input_release_all(in->tiles[i]);
+        }
+        in->grid_buttons = 0;
+        in->press_tile = -1;
+        return;
+    }
     if (in->dpy && in->xtest_ok) {
         for (uint32_t idx = 0; idx <= 4u; ++idx) {
             if (in->held_buttons & (1u << idx)) {
@@ -609,7 +775,6 @@ void tr_input_release_all(tr_input_t *in) {
         in->wheel_acc_y = 0.0;
         XFlush(in->dpy);
     }
-    pthread_mutex_unlock(&in->lock);
 }
 
 /* Keep GNOME (or any session manager) from blanking/locking while a viewer is connected. */

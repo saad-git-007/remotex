@@ -4,6 +4,8 @@
 
 #include "tr_x11.h"
 
+#include "tr_vdisplay.h"
+
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -27,9 +29,38 @@ static int on_x_error(Display *dpy, XErrorEvent *ev) {
     return 0;
 }
 
+/*
+ * Lost connections. Xlib calls the IO error handler, then the connection's
+ * exit handler, which by default ends the process. Extra displays' connections
+ * get an exit handler that marks them lost instead, so stopping or losing an
+ * extra display never takes RemoteX down; everything else keeps the default.
+ */
+#define TR_X11_MAX_TRACKED 64
+
+static pthread_mutex_t g_track_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    Display *dpy;
+    bool lost;
+} g_tracked[TR_X11_MAX_TRACKED];
+
+static int on_x_io_error(Display *dpy) {
+    fprintf(stderr, "[x11] connection to %s lost\n", DisplayString(dpy));
+    return 0;   /* the exit handler decides what happens next */
+}
+
+static void on_virtual_lost(Display *dpy, void *data) {
+    (void)data;
+    pthread_mutex_lock(&g_track_mu);
+    for (int i = 0; i < TR_X11_MAX_TRACKED; ++i) {
+        if (g_tracked[i].dpy == dpy) g_tracked[i].lost = true;
+    }
+    pthread_mutex_unlock(&g_track_mu);
+}
+
 static void do_init_threads(void) {
     (void)XInitThreads();
     (void)XSetErrorHandler(on_x_error);
+    (void)XSetIOErrorHandler(on_x_io_error);
 }
 
 void tr_x11_init_threads(void) {
@@ -47,6 +78,67 @@ Display *tr_x11_open(void) {
         return NULL;
     }
     return XOpenDisplay(NULL);
+}
+
+bool tr_x11_server_for(const char *display_id, char *out, size_t out_cap) {
+    if (out && out_cap) out[0] = '\0';
+    if (!tr_vdisplay_is_id(display_id)) return true;
+    tr_vdisplay_t vd;
+    if (!tr_vdisplay_lookup(display_id, &vd)) return false;
+    if (out && out_cap) snprintf(out, out_cap, "%s", vd.xname);
+    return true;
+}
+
+Display *tr_x11_open_for(const char *display_id) {
+    tr_x11_init_threads();
+    char xname[64];
+    if (!tr_x11_server_for(display_id, xname, sizeof(xname))) return NULL;
+    if (!xname[0]) return tr_x11_open();
+
+    pthread_mutex_lock(&g_track_mu);
+    int slot = -1;
+    for (int i = 0; i < TR_X11_MAX_TRACKED && slot < 0; ++i) {
+        if (!g_tracked[i].dpy) slot = i;
+    }
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_track_mu);
+        fprintf(stderr, "[x11] too many connections to extra displays\n");
+        return NULL;
+    }
+    /* Extra displays let this user in by user id (see tr_vdisplay_run.c): no key file needed. */
+    Display *dpy = XOpenDisplay(xname);
+    if (dpy) {
+        g_tracked[slot].dpy = dpy;
+        g_tracked[slot].lost = false;
+        XSetIOErrorExitHandler(dpy, on_virtual_lost, NULL);
+    }
+    pthread_mutex_unlock(&g_track_mu);
+    return dpy;
+}
+
+bool tr_x11_lost(Display *dpy) {
+    if (!dpy) return true;
+    bool lost = false;
+    pthread_mutex_lock(&g_track_mu);
+    for (int i = 0; i < TR_X11_MAX_TRACKED; ++i) {
+        if (g_tracked[i].dpy == dpy) lost = g_tracked[i].lost;
+    }
+    pthread_mutex_unlock(&g_track_mu);
+    return lost;
+}
+
+void tr_x11_close(Display *dpy) {
+    if (!dpy) return;
+    /* Untrack first: once closed, the same address can come back for a new connection. */
+    pthread_mutex_lock(&g_track_mu);
+    for (int i = 0; i < TR_X11_MAX_TRACKED; ++i) {
+        if (g_tracked[i].dpy == dpy) {
+            g_tracked[i].dpy = NULL;
+            g_tracked[i].lost = false;
+        }
+    }
+    pthread_mutex_unlock(&g_track_mu);
+    XCloseDisplay(dpy);   /* safe on a lost connection: its exit handler still returns */
 }
 
 static int mode_refresh_hz(const XRRScreenResources *res, RRMode mode_id) {

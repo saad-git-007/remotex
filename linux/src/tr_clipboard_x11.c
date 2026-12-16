@@ -3,6 +3,7 @@
  * Derived from the Wayland wl-clipboard backend; same timeouts and caps.
  */
 #include "tr_input.h"
+#include "x11/tr_clipboard_bridge.h"
 #include "tr_proc.h"
 
 #include <errno.h>
@@ -195,7 +196,8 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     return rc;
 }
 
-int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
+/* xname: another X server ("…:20", an extra display), or NULL for $DISPLAY. */
+static int clipboard_write_on(const char *xname, const char *mime, const uint8_t *data, size_t len) {
     if (!data && len > 0) {
         return -1;
     }
@@ -239,7 +241,11 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         close(pipefd[1]);
         tr_proc_close_fds_from(3);
 
-        char *argv[] = { "xclip", "-selection", "clipboard", "-i", "-t", mime_buf, NULL };
+        char *argv[] = { "xclip", "-selection", "clipboard", "-i", "-t", mime_buf, NULL, NULL, NULL };
+        if (xname && xname[0]) {
+            argv[6] = "-display";
+            argv[7] = (char *)xname;
+        }
         execvp(argv[0], argv);
         _exit(127);
     }
@@ -314,4 +320,22 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
     int64_t rem = deadline - monotonic_ms();
     reap_child_with_timeout(pid, rem > 100 ? (int)rem : 100, &exit_code);
     return (exit_code == 0) ? 0 : -1;
+}
+
+int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
+    return clipboard_write_on(NULL, mime, data, len);
+}
+
+int tr_clipboard_write_text_on(const char *xname, const char *text, size_t len) {
+    return clipboard_write_on(xname, "UTF8_STRING", (const uint8_t *)text, len);
+}
+
+int tr_clipboard_read_text_on(const char *xname, uint8_t **data_out, size_t *len_out) {
+    if (!data_out || !len_out) return -1;
+    const char *argv[] = { "xclip", "-selection", "clipboard", "-o", "-t", "UTF8_STRING", NULL, NULL, NULL };
+    if (xname && xname[0]) {
+        argv[6] = "-display";
+        argv[7] = xname;
+    }
+    return run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
 }

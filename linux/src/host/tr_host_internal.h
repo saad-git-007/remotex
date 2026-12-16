@@ -11,6 +11,7 @@
 #include "tr_omarchy.h"
 #include "tr_tailscale.h"
 #include "tr_clipboard_watch.h"
+#include "tr_grid.h"
 #include "transfer/tr_transfer.h"
 #include "tailrtc.h"
 
@@ -40,6 +41,7 @@ typedef struct tr_session {
     char id[40];
     char owner[64];
     char display_id[64];
+    tr_grid_layout_t grid_layout;   /* the layout when display_id is "All displays" */
     char host_ip[64];
     bool direct;
     int fps;
@@ -176,6 +178,23 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 /* tr_host_transfer.c */
 void tr_host_handle_drop_target(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+void tr_host_handle_windows(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+
+/* Points a session's capture and input at another display. host->mu held. 0, or -1 if capture didn't start. */
+int tr_host_switch_display_locked(tr_host_t *host, tr_session_t *s, const char *display_id);
+/*
+ * After displays came or went: sessions on a display that is gone (or on
+ * removed_id) move to the main display, and "All displays" sessions are rebuilt
+ * with the new layout. host->mu held.
+ */
+void tr_host_displays_changed_locked(tr_host_t *host, const char *removed_id);
+/* Reaper: notices extra displays that stopped on their own. */
+void tr_host_check_displays(tr_host_t *host);
+
+/* GET /api/apps; POST /api/displays/<id>/apps (tr_host_apps.c). */
+void tr_host_handle_apps(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+/* Extra displays on Xorg: POST /api/displays, DELETE /api/displays/<id>. True when handled. */
+bool tr_host_handle_extra_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_upload(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_download(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 

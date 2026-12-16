@@ -541,6 +541,16 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+    if (strcmp(req->path, "/api/windows") == 0 || strcmp(req->path, "/api/windows/arrange") == 0) {
+        tr_host_handle_windows(host, conn, req);
+        return;
+    }
+
+    if (strcmp(req->path, "/api/apps") == 0) {
+        tr_host_handle_apps(host, conn, req);
+        return;
+    }
+
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/upload") == 0) {
         tr_host_handle_upload(host, conn, req);
         return;

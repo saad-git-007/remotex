@@ -124,6 +124,11 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
+  src/host/tr_host_windows.c
+  src/host/tr_host_extra.c
+  src/tr_window_layout.c
+  src/tr_apps.c
+  src/tr_grid.c
   src/host/tr_host_files.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
@@ -153,7 +158,12 @@ set(TR_LINUX_SOURCES
 if(REMOTEX_BACKEND STREQUAL "x11")
   list(APPEND TR_LINUX_SOURCES
     src/x11/tr_x11.c
+    src/x11/tr_x11_windows.c
+    src/x11/tr_vdisplay_x11.c
+    src/x11/tr_vdisplay_run.c
     src/capture/tr_capture_x11.c
+    src/capture/tr_capture_grid.c
+    src/x11/tr_clipboard_bridge.c
     src/tr_input_x11.c
     src/tr_clipboard_x11.c
     src/tr_clipboard_watch_x11.c
@@ -169,6 +179,8 @@ else()
     src/tr_input_keyboard.c
     src/tr_clipboard_wayland.c
     src/tr_clipboard_watch_stub.c
+    src/tr_windows_stub.c
+    src/tr_vdisplay_stub.c
     src/tr_wayland_dnd.c
     src/tr_wayland_dnd_protocol.c
     src/tr_drop_target_hypr.c
@@ -233,6 +245,21 @@ if(BUILD_TESTING)
   target_compile_definitions(test_capture_fit PRIVATE _GNU_SOURCE)
   target_compile_options(test_capture_fit PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_capture_fit COMMAND test_capture_fit)
+
+  add_executable(test_window_layout tests/test_window_layout.c src/tr_window_layout.c)
+  target_compile_options(test_window_layout PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_window_layout COMMAND test_window_layout)
+
+  add_executable(test_grid tests/test_grid.c src/tr_grid.c)
+  target_include_directories(test_grid PRIVATE src)
+  target_compile_options(test_grid PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_grid PRIVATE m)
+  add_test(NAME test_grid COMMAND test_grid)
+
+  add_executable(test_apps tests/test_apps.c src/tr_apps.c)
+  target_include_directories(test_apps PRIVATE src)
+  target_compile_options(test_apps PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_apps COMMAND test_apps)
 
   add_executable(test_input_keymap tests/test_input_keymap.c)
   target_include_directories(test_input_keymap PRIVATE

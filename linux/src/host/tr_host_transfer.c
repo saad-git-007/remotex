@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_wayland_dnd.h"
+#include "x11/tr_clipboard_bridge.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -118,6 +119,7 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
         const char *h = tr_jv_str(jhtml, "");
         const char *t = tr_jv_str(jtext, "");
         int rc = tr_transfer_clipboard_set_html(host->transfer, h, strlen(h), t, strlen(t));
+        if (rc == 0) tr_clipboard_bridge_share(t, strlen(t));   /* extra displays get the text */
         tr_json_free(body);
         if (rc != 0) tailhttp_send_error(conn, 400, "Clipboard write failed.", NULL, false);
         else tailhttp_send_json(conn, 200, "{}", 2, NULL);
@@ -126,6 +128,7 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
     if (tr_jv_is_str(jtext)) {
         const char *t = tr_jv_str(jtext, "");
         int rc = tr_transfer_clipboard_set_text(host->transfer, t, strlen(t));
+        if (rc == 0) tr_clipboard_bridge_share(t, strlen(t));   /* extra displays get the text */
         tr_json_free(body);
         if (rc != 0) tailhttp_send_error(conn, 400, "Clipboard write failed.", NULL, false);
         else tailhttp_send_json(conn, 200, "{}", 2, NULL);
