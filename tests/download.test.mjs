@@ -177,3 +177,43 @@ test('cancelling tells the host to stop a download the browser is making', async
     assert.deepEqual(calls.filter((c) => c[1] === '/api/files/cancel'), [['POST', '/api/files/cancel', { token: 'big' }]]);
   });
 });
+
+const hangingDownload = (signal) => new Response(new ReadableStream({
+  start(c) { signal.addEventListener('abort', () => c.error(new Error('aborted'))); },
+}));
+const tick = () => new Promise((r) => setImmediate(r));
+const cancelled = (calls) => calls.filter((c) => c[1] === '/api/files/cancel').map((c) => c[2].token).sort();
+
+test('cancelling stops the links of downloads the page fetches and of folders not started yet', async () => {
+  await withHost({
+    '/api/files/fetch': ({ path }) => ({ token: path, name: `${path}.zip`, bytes: 10 }),
+    '/api/files/progress': () => ({ state: 'running', total: 10, read: 1, sent: 1, queued: 0 }),
+    '/api/files/download': (_args, signal) => hangingDownload(signal),
+    '/api/files/cancel': () => ({}),
+  }, async ({ calls }) => {
+    const queue = fakeQueue();
+    const done = createDownloader(queue)(['Photos', 'Music']
+      .map((name) => ({ name, path: name, dir: true, size: 0 })));
+    while (!calls.some((c) => c[1] === '/api/files/download')) await tick();
+    queue.job.onCancel();
+    assert.equal(await done, 'cancelled');
+    assert.deepEqual(cancelled(calls), ['Music', 'Photos']);
+  });
+});
+
+test('a link that arrives after the download was cancelled is stopped too', async () => {
+  let answer;
+  await withHost({
+    '/api/files/fetch': ({ path }) => new Promise((resolve) => { answer = () => resolve({ token: path, name: path, bytes: 4 }); }),
+    '/api/files/cancel': () => ({}),
+  }, async ({ calls }) => {
+    const queue = fakeQueue();
+    const done = createDownloader(queue)([{ name: 'Photos', path: 'Photos', dir: true, size: 0 }]);
+    while (!answer) await tick();
+    queue.job.onCancel();
+    answer();
+    assert.equal(await done, 'cancelled');
+    for (let i = 0; i < 200 && !cancelled(calls).length; i++) await tick();
+    assert.deepEqual(cancelled(calls), ['Photos']);
+  });
+});

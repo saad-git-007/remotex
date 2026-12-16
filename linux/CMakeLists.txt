@@ -324,6 +324,8 @@ if(BUILD_TESTING)
   target_compile_definitions(test_zip PRIVATE _GNU_SOURCE)
   target_compile_options(test_zip PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(test_zip PRIVATE PkgConfig::ZLIB)
+  # Lets test_zip.py make readdir() and fstatat() fail like a failing disk.
+  target_link_options(test_zip PRIVATE "LINKER:--wrap=readdir,--wrap=fstatat")
 
   add_executable(test_vaapi_probe tests/test_vaapi_probe.c)
   target_include_directories(test_vaapi_probe PRIVATE

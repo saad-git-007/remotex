@@ -8,6 +8,19 @@
   restarted. The host now stops its own `tailscale serve` process while Tailscale is off and
   starts a new one when Tailscale is back. A status check that fails for a moment no longer
   causes this either: the working link is left alone.
+- A folder ZIP could finish as if nothing was wrong when the disk or a network folder
+  (NFS, sshfs) failed part-way through listing a folder: the files after the failure were
+  missing from it. The download now fails, so the browser doesn't keep an incomplete ZIP.
+  A file that is deleted while the ZIP is made is still just left out.
+- Cancelling a download now makes its link stop working straight away in every case, as
+  SECURITY.md says. Before, the links of downloads up to 64 MB and of folders that hadn't
+  started yet kept working until they expired, 30 minutes later.
+- A download the browser paused near its end, for more than 30 seconds, was reset and
+  failed although the host had sent all of it. It now arrives once the browser carries
+  on.
+- A link to a folder was downloaded under the name of the folder it leads to: ticking
+  `Current`, a link to `Projects/2026`, saved `2026.zip` while the transfers list said
+  `Current.zip`. Links to folders and files now keep their own name.
 
 ## RemoteX 2.1.0-rx7 (2026-12-15)
 

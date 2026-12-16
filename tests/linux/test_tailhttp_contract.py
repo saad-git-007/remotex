@@ -42,9 +42,12 @@ def proc_rss_kb(pid: int) -> int:
 
 
 class RawWire:
-    def __init__(self, port: int, timeout: float = 10.0):
-        self.sock = socket.create_connection(('127.0.0.1', port), timeout=timeout)
+    def __init__(self, port: int, timeout: float = 10.0, rcvbuf: int = 0):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if rcvbuf:  # before connecting, so the window the client offers stays small
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
         self.sock.settimeout(timeout)
+        self.sock.connect(('127.0.0.1', port))
         self.buf = b''
 
     def __enter__(self):
@@ -682,6 +685,7 @@ class TailHTTPContractTest(unittest.TestCase):
         self.assertEqual((p['sent'], p['queued'], p['ok'], p['wentBack']), (size, 0, True, False))
 
     def test_14_cancel_and_client_abort(self):
+        (self.uploads / 'tracked.bin').write_bytes(make_payload(12_000_000))
         for path in ('/api/file?name=tracked.bin', '/api/stream?bytes=12000000'):
             with self.subTest(path=path, how='cancel'), RawWire(self.port) as w:
                 w.send(self.build_head(path + '&cancel_at=3000000'))
@@ -695,6 +699,23 @@ class TailHTTPContractTest(unittest.TestCase):
                 w.read_line()
                 w.close(reset=True)
                 self.assertFalse(self.progress()['ok'])
+
+    def test_15_paused_client_still_gets_the_end_of_a_response(self):
+        # The client stops reading once everything has been handed to the kernel, for
+        # longer than the host waits. The rest must still arrive: no reset.
+        size = 600_000
+        data = make_payload(size)
+        (self.uploads / 'paused.bin').write_bytes(data)
+        with RawWire(self.port, rcvbuf=32 * 1024) as w:
+            w.send(self.build_head('/api/file?name=paused.bin'))
+            time.sleep(1.0)
+            p = self.progress(finished=False)
+            self.assertEqual(p['sent'], size, 'the whole file should be with the kernel')
+            self.assertGreater(p['queued'], 0, 'part of it should still be waiting for the client')
+            time.sleep(31.0)  # past TAILHTTP_DRAIN_STALL_MS
+            status, _, body = w.read_response()
+            self.assertEqual((status, hashlib.sha256(body).digest()), (200, hashlib.sha256(data).digest()))
+        self.assertTrue(self.progress()['ok'])
 
     def test_09_fd_and_rss_leak_check_240_mixed_and_chaos(self):
         self.assertEqual(self.request('/api/ping')[0], 200)

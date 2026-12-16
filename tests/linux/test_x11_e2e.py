@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import io
 import json
 import os
 import re
@@ -448,6 +449,17 @@ def main() -> int:
                     raise Fail("a cancelled link still works")
                 except urllib.error.HTTPError as e:
                     _assert(e.code == 404, f"cancelled link -> {e.code}")
+                # A link is downloaded under its own name, the one the panel shows.
+                (home / "Current").symlink_to(top / "src")
+                (home / "notes").symlink_to(top / "src" / "main.c")
+                info = post("fetch", {"path": "Current", "zip": True})
+                _assert(info["name"] == "Current.zip", f"linked folder named {info['name']!r}")
+                with urllib.request.urlopen(base + f"/api/files/download?token={info['token']}", timeout=10) as r:
+                    with zipfile.ZipFile(io.BytesIO(r.read())) as z:
+                        names = sorted(z.namelist())
+                _assert(names == ["Current/", "Current/empty/", "Current/main.c"], f"linked folder ZIP {names}")
+                info = post("fetch", {"path": "notes"})
+                _assert(info["name"] == "notes", f"linked file named {info['name']!r}")
                 for path, want_code in (("escape", 403), ("..", 400), ("big.bin", 400), ("missing", 404)):
                     try:
                         post("fetch", {"path": path, "zip": True})

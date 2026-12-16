@@ -326,9 +326,14 @@ static bool fd_inside_root(const char *root, int fd) {
     return tr_files_inside_root(root, target);
 }
 
-/* Failures of this process or the disk, rather than an item that just can't be read. */
+/*
+ * Failures of this process, the disk or a network mount (NFS: ESTALE, sshfs: ENOTCONN),
+ * rather than an item that just can't be read. They end the ZIP, because skipping would
+ * leave out files the user expects without saying so.
+ */
 static bool is_hard_error(int err) {
-    return err == EMFILE || err == ENFILE || err == ENOMEM || err == EIO;
+    return err == EMFILE || err == ENFILE || err == ENOMEM || err == EIO ||
+           err == ESTALE || err == ENOTCONN;
 }
 
 /*
@@ -427,13 +432,28 @@ static tr_zip_result_t walk(zip_t *z, int dfd, int depth) {
         return TR_ZIP_ERR_MEMORY;
     }
     tr_zip_result_t rc = TR_ZIP_OK;
-    struct dirent *de;
-    while (rc == TR_ZIP_OK && (de = readdir(dir)) != NULL) {
+    while (rc == TR_ZIP_OK) {
+        /* readdir() returns NULL both at the end and on an error; only errno tells them apart. */
+        errno = 0;
+        struct dirent *de = readdir(dir);
+        if (!de) {
+            if (errno != 0) rc = TR_ZIP_ERR_READ;
+            break;
+        }
         const char *name = de->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
-        struct stat st;
-        if (!tr_files_valid_name(name) || fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (!tr_files_valid_name(name)) {
             z->stats.skipped++;
+            continue;
+        }
+        struct stat st;
+        errno = 0;
+        if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (is_hard_error(errno)) {
+                rc = TR_ZIP_ERR_READ;
+                break;
+            }
+            z->stats.skipped++; /* e.g. removed since it was listed */
             continue;
         }
         bool folder = S_ISDIR(st.st_mode);

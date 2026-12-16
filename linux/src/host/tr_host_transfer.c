@@ -385,5 +385,5 @@ void tr_host_handle_download(tr_host_t *host, tailhttp_conn_t *conn, const tailh
              "X-Frame-Options: DENY\r\n"
              "Content-Disposition: attachment; filename=\"%s\"; filename*=UTF-8''%s\r\n",
              ascii, encoded);
-    tr_host_send_download(host, conn, token, path, folder, extra);
+    tr_host_send_download(host, conn, token, path, name, folder, extra);
 }

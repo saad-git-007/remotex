@@ -664,9 +664,10 @@ bool tr_transfer_download_progress(tr_transfer_t *t, const char *token, tr_downl
 bool tr_transfer_download_cancel(tr_transfer_t *t, const char *token) {
     pthread_mutex_lock(&t->mu);
     download_entry_t *e = find_download(t, token);
-    if (e && e->progress.state != TR_DOWNLOAD_DONE) {
+    if (e) {
+        /* The link stops working even after a finished download; the report still says done. */
         e->cancelled = true;
-        e->progress.state = TR_DOWNLOAD_CANCELLED;
+        if (e->progress.state != TR_DOWNLOAD_DONE) e->progress.state = TR_DOWNLOAD_CANCELLED;
     }
     pthread_mutex_unlock(&t->mu);
     return e != NULL;
