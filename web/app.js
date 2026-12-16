@@ -619,6 +619,7 @@ function startViewer() {
     openPanel: panels.openPanel,
     closePanel: panels.closePanel,
     uploadToFolder: transfer.uploadToFolder,
+    download: transfer.download,
     touchViewer,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
   });

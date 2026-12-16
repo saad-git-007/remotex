@@ -105,7 +105,7 @@ them.
 | **Mouse and keyboard** | Wayland virtual pointer and keyboard | XTEST, with modifier sync |
 | **Typing on a phone** | Text typed or pasted on a phone keyboard is dropped; only Backspace and Enter arrive | Typed, predicted and pasted text arrives as Unicode, including characters missing from the desktop's keyboard layout, with Caps Lock and held modifiers handled |
 | **Copy on the desktop, paste on the phone** | Not sent to the viewer | Each desktop copy is pushed to the viewer as it happens (XFixes), so Ctrl+C on the PC reaches the phone's clipboard |
-| **File manager** | Files only go from the viewer to the host, by drag and drop, into `~/Downloads`, the Desktop or the clipboard. A Linux host can't send files back. | A **Files** button in the toolbar browses the host's home folder. Upload files or folders into the folder shown, from a phone too, and download files from the host to the viewing device. |
+| **File manager** | Files only go from the viewer to the host, by drag and drop, into `~/Downloads`, the Desktop or the clipboard. A Linux host can't send files back. | A **Files** button in the toolbar browses the host's home folder. Upload files or folders into the folder shown, from a phone too, and download files and whole folders (as ZIP files) from the host to the viewing device. Each transfer shows a progress bar with the percentage, size and speed. |
 | **Cmd key on a Mac or iPad keyboard** | Sent as Super, so Cmd shortcuts open GNOME menus | Sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+A work as they do on the Mac |
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
@@ -171,9 +171,19 @@ Press **Files** in the viewer's toolbar. The panel shows the host's home folder.
 - **To the host:** open the folder you want, then press **Upload files** (or **Upload
   folder** on a computer), or drop files and folders on the panel. A file never
   overwrites another: a copy with the same name gets a number added.
-- **From the host:** select files (click or tap them) and press **Download**. They go
-  where your browser saves downloads; on Android that is the Downloads folder.
+- **From the host:** tick files or folders and press **Download**. They go where your
+  browser saves downloads; on Android that is the Downloads folder.
+- **Folders arrive as ZIP files.** The host makes the ZIP while it downloads, so it needs
+  no extra disk space and starts straight away. Hidden files are included. Links to other
+  folders, links that lead out of the home folder and items that can't be read are left
+  out, and the transfer shows how many. The limit is 200,000 items per folder.
 - Double-click a file to download it. **Hidden files** shows names that start with a dot.
+
+Every upload and download has a progress bar with the percentage, the size so far and in
+total, the speed and the time left. Press **×** to cancel. Downloads over 64 MB go to the
+browser's own downloader, so you can close the Files panel and keep working, but keep the
+RemoteX page open to see their progress. For a folder, the sizes are those of its files
+before they are packed.
 
 Only the home folder can be browsed. Links that lead outside it are hidden and refused.
 To turn the file manager off, set `REMOTEX_DISABLE_FILE_BROWSER=1`.
@@ -218,7 +228,7 @@ To uninstall: `systemctl --user disable --now remotex-host.service`, then
 ### Option B: build from source
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config libssl-dev libpipewire-0.3-dev \
+sudo apt install build-essential cmake ninja-build pkg-config libssl-dev libpipewire-0.3-dev zlib1g-dev \
   libx11-dev libxext-dev libxtst-dev libxfixes-dev libxdamage-dev libxrandr-dev \
   libwayland-dev libwayland-bin wayland-protocols xclip
 
@@ -376,7 +386,7 @@ cmake -S linux -B build-wayland -G Ninja -DREMOTEX_BACKEND=wayland && cmake --bu
 ctest --test-dir linux/build --output-on-failure
 
 # End-to-end tests on a private Xvfb display; the real desktop is never touched
-python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 12 checks
+python3 tests/linux/test_x11_e2e.py   --bin linux/build/remotex   # 13 checks
 python3 tests/linux/test_x11_panel.py --bin linux/build/remotex   # panel, QR, 3,000-step fuzz
 python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex  # Android Chrome emulation, 13 checks
 

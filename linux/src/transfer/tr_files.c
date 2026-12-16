@@ -28,7 +28,7 @@ bool tr_files_root(const char *raw_root, char *out, size_t cap) {
     return true;
 }
 
-static bool valid_name_bytes(const char *s) {
+bool tr_files_valid_name(const char *s) {
     const unsigned char *p = (const unsigned char *)s;
     while (*p) {
         unsigned char c = *p;
@@ -54,8 +54,7 @@ static bool valid_name_bytes(const char *s) {
     return true;
 }
 
-/* Is path equal to root or inside it? Both are canonical. */
-static bool inside_root(const char *root, const char *path) {
+bool tr_files_inside_root(const char *root, const char *path) {
     size_t n = strlen(root);
     if (strncmp(path, root, n) != 0) return false;
     if (path[n] == '\0') return true;
@@ -68,7 +67,7 @@ int tr_files_resolve(const char *root_real, const char *rel, bool want_dir,
     if (!root_real || root_real[0] != '/') return 500;
     if (!rel) rel = "";
     size_t rel_len = strlen(rel);
-    if (rel_len >= PATH_MAX || rel[0] == '/' || !valid_name_bytes(rel)) return 400;
+    if (rel_len >= PATH_MAX || rel[0] == '/' || !tr_files_valid_name(rel)) return 400;
 
     char joined[PATH_MAX];
     size_t len = (size_t)snprintf(joined, sizeof(joined), "%s", root_real);
@@ -94,7 +93,7 @@ int tr_files_resolve(const char *root_real, const char *rel, bool want_dir,
     if (!realpath(joined, resolved)) {
         return (errno == EACCES) ? 403 : 404;
     }
-    if (!inside_root(root_real, resolved)) return 403;
+    if (!tr_files_inside_root(root_real, resolved)) return 403;
 
     struct stat st;
     if (stat(resolved, &st) != 0) return 404;
@@ -130,7 +129,7 @@ int tr_files_list(const char *root_real, const char *abs_dir, tr_jb_t *jb,
     while ((de = readdir(dir)) != NULL) {
         const char *name = de->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
-        if (!valid_name_bytes(name)) continue;
+        if (!tr_files_valid_name(name)) continue;
 
         struct stat lst;
         if (fstatat(dfd, name, &lst, AT_SYMLINK_NOFOLLOW) != 0) continue;
@@ -140,7 +139,7 @@ int tr_files_list(const char *root_real, const char *abs_dir, tr_jb_t *jb,
             char full[PATH_MAX];
             char target[PATH_MAX];
             if ((size_t)snprintf(full, sizeof(full), "%s/%s", abs_dir, name) >= sizeof(full)) continue;
-            if (!realpath(full, target) || !inside_root(root_real, target)) continue;
+            if (!realpath(full, target) || !tr_files_inside_root(root_real, target)) continue;
             if (stat(target, &st) != 0) continue;
         }
         bool is_dir = S_ISDIR(st.st_mode);

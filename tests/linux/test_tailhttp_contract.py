@@ -591,6 +591,111 @@ class TailHTTPContractTest(unittest.TestCase):
                     self.assertEqual(st, 400)
         self.assertFalse((self.uploads / 'nulchunk.bin').exists())
 
+    # RemoteX: responses of unknown length, and the progress of downloads.
+
+    def progress(self, finished=True):
+        def get():
+            return json.loads(self.request('/api/progress')[2])
+        if finished:
+            self.assertTrue(self.wait_for(lambda: get()['finished'], timeout=5.0))
+        return get()
+
+    @staticmethod
+    def pattern(n):
+        block = bytes(range(251))
+        return (block * (n // 251 + 1))[:n]
+
+    def read_chunked(self, w):
+        body = b''
+        while True:
+            size = int(w.read_line(), 16)
+            data = w.read_exact(size) if size else b''
+            self.assertEqual(w.read_line(), b'')
+            if not size:
+                return body
+            body += data
+
+    def test_10_streamed_response(self):
+        for n in (0, 1, 49_999, 50_000, 1_234_567):
+            with self.subTest(n=n), RawWire(self.port) as w:
+                w.send(self.build_head(f'/api/stream?bytes={n}'))
+                status, headers, _ = w.read_response()
+                self.assertEqual((status, headers['transfer-encoding']), (200, 'chunked'))
+                self.assertNotIn('content-length', headers)
+                self.assertEqual((headers['content-type'], headers['x-extra']), ('application/zip', 'yes'))
+                self.assertEqual(self.read_chunked(w), self.pattern(n))
+                # The connection can be used again.
+                w.send(self.build_head('/api/ping'))
+                self.assertEqual(w.read_response()[0], 200)
+            p = self.progress()
+            self.assertEqual((p['sent'], p['queued'], p['ok'], p['wentBack']), (n, 0, True, False))
+
+    def read_until_closed(self, w):
+        data = w.buf
+        while True:
+            try:
+                more = w.sock.recv(65536)
+            except ConnectionResetError:
+                return data, True
+            if not more:
+                return data, False
+            data += more
+
+    def test_11_streamed_response_http10_and_head(self):
+        with RawWire(self.port) as w:
+            w.send(f'GET /api/stream?bytes=200000 HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n\r\n'.encode())
+            status, headers, _ = w.read_response()
+            self.assertEqual(status, 200)
+            self.assertNotIn('transfer-encoding', headers)
+            self.assertEqual(headers['connection'], 'close')
+            self.assertEqual(self.read_until_closed(w), (self.pattern(200_000), False))
+        with RawWire(self.port) as w:
+            w.send(self.build_head('/api/stream?bytes=200000', 'HEAD'))
+            self.assertEqual(w.read_response()[0], 200)
+            w.send(self.build_head('/api/ping'))
+            self.assertEqual(w.read_response()[0], 200)
+
+    def test_12_incomplete_stream_is_never_ended_cleanly(self):
+        for version in ('1.1', '1.0'):
+            with self.subTest(version=version), RawWire(self.port) as w:
+                w.send(f'GET /api/stream?bytes=900000&fail_at=300000 HTTP/{version}\r\n'
+                       f'Host: 127.0.0.1:{self.port}\r\n\r\n'.encode())
+                data, reset = self.read_until_closed(w)
+                self.assertTrue(reset, 'a cut-off response must reset the connection')
+                self.assertFalse(data.endswith(b'0\r\n\r\n'))
+            self.assertFalse(self.progress()['ok'])
+
+    def test_13_file_progress_follows_a_slow_client(self):
+        size = 12_000_000
+        data = make_payload(size)
+        (self.uploads / 'tracked.bin').write_bytes(data)
+        with RawWire(self.port) as w:
+            w.send(self.build_head('/api/file?name=tracked.bin'))
+            time.sleep(0.5)  # the client reads nothing yet
+            p = self.progress(finished=False)
+            self.assertFalse(p['finished'])
+            self.assertLess(p['sent'], size)
+            self.assertGreater(p['queued'], 0)
+            status, _, body = w.read_response()
+            self.assertEqual((status, hashlib.sha256(body).digest()), (200, hashlib.sha256(data).digest()))
+        p = self.progress()
+        self.assertEqual((p['sent'], p['queued'], p['ok'], p['wentBack']), (size, 0, True, False))
+
+    def test_14_cancel_and_client_abort(self):
+        for path in ('/api/file?name=tracked.bin', '/api/stream?bytes=12000000'):
+            with self.subTest(path=path, how='cancel'), RawWire(self.port) as w:
+                w.send(self.build_head(path + '&cancel_at=3000000'))
+                data, reset = self.read_until_closed(w)
+                self.assertTrue(reset)
+                self.assertLess(len(data), 4_000_000)
+                self.assertFalse(self.progress()['ok'])
+            with self.subTest(path=path, how='abort'):
+                w = RawWire(self.port)
+                w.send(self.build_head(path))
+                w.read_line()
+                w.close(reset=True)
+                self.assertFalse(self.progress()['ok'])
+
     def test_09_fd_and_rss_leak_check_240_mixed_and_chaos(self):
         self.assertEqual(self.request('/api/ping')[0], 200)
         time.sleep(0.1)

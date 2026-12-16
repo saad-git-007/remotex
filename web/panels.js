@@ -197,6 +197,7 @@ export function installPanels({
   document.addEventListener('pointerdown', (e) => {
     if (!panel.open) return;
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
+    if (document.getElementById('transferStack')?.contains(e.target)) return; // RemoteX: cancelling a transfer keeps the panel open
     closePanel();
   });
   document.addEventListener('keydown', (e) => {

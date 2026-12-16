@@ -40,6 +40,12 @@ int tr_files_resolve(const char *root_real, const char *rel, bool want_dir,
 int tr_files_list(const char *root_real, const char *abs_dir, tr_jb_t *jb,
                   size_t max_entries, bool *truncated);
 
+/* True if s is valid UTF-8 without control characters. */
+bool tr_files_valid_name(const char *s);
+
+/* Is path equal to root or inside it? Both must be canonical. */
+bool tr_files_inside_root(const char *root, const char *path);
+
 /* True when the file browser is turned off with REMOTEX_DISABLE_FILE_BROWSER. */
 bool tr_files_disabled(void);
 

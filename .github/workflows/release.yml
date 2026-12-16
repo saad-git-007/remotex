@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config dpkg-dev libssl-dev libpipewire-0.3-dev \
+            cmake ninja-build pkg-config dpkg-dev libssl-dev libpipewire-0.3-dev zlib1g-dev \
             libx11-dev libxext-dev libxtst-dev libxfixes-dev libxdamage-dev libxrandr-dev \
             libwayland-dev libwayland-bin wayland-protocols
 

@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { installClipboard } from './transfer-clipboard.js';
 import { createTransferQueue } from './transfer-queue.js';
+import { createDownloader } from './download.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -152,8 +153,9 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   $('transferToastDismiss').onclick = () => hideTransferToast();
 
   const clipboard = installClipboard({ getCurrent, getHostName, showTransferToast, hideTransferToast });
-  const enqueueDropJob = createTransferQueue(showTransferToast, (files, autoPaste) =>
+  const queue = createTransferQueue(showTransferToast, (files, autoPaste) =>
     clipboard.commitDroppedFiles(files, autoPaste, stageInteractionSeq));
+  const { enqueueDropJob } = queue;
 
   // Non-blocking compact bottom drop dock + dynamic cursor-following target badge
   const dropDock = $('dropDock');
@@ -540,12 +542,13 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       onSettled?.('done');
       return false;
     }
-    enqueueDropJob(items, topLevelNames, 'folder', { destPath, targetLabel: label, onSettled });
+    enqueueDropJob(items, topLevelNames, 'folder', { destPath, targetLabel: label, onSettled, showNow: true });
     return true;
   }
 
   return {
     uploadToFolder,
+    download: createDownloader(queue),
     showToast: (text, opts) =>
       showTransferToast(text, typeof opts === 'number' ? { autoHideMs: opts } : (opts || {})),
     hideToast: hideTransferToast,

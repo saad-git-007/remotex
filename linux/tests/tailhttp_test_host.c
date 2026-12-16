@@ -57,6 +57,63 @@ static bool is_streaming_cb(const tailhttp_req_t *req, void *userdata) {
     return strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/upload") == 0;
 }
 
+/* What the progress callback saw for the last /api/stream or /api/file response. */
+static struct {
+    uint64_t sent, queued;
+    int calls;
+    bool went_back, finished, ok;
+    uint64_t cancel_at;
+} g_progress;
+
+static bool progress_cb(uint64_t sent, uint64_t queued, void *userdata) {
+    (void)userdata;
+    if (sent < g_progress.sent) g_progress.went_back = true;
+    g_progress.sent = sent;
+    g_progress.queued = queued;
+    g_progress.calls++;
+    return g_progress.cancel_at == 0 || sent < g_progress.cancel_at;
+}
+
+static uint64_t query_u64(const tailhttp_req_t *req, const char *key) {
+    char v[32] = {0};
+    return tailhttp_query_param(req, key, v, sizeof(v)) ? strtoull(v, NULL, 10) : 0;
+}
+
+/* /api/stream?bytes=N[&fail_at=N][&cancel_at=N]: N bytes of a counting pattern. */
+static void send_stream(tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    const uint64_t bytes = query_u64(req, "bytes");
+    const uint64_t fail_at = query_u64(req, "fail_at");
+    memset(&g_progress, 0, sizeof(g_progress));
+    g_progress.cancel_at = query_u64(req, "cancel_at");
+    tailhttp_set_progress(conn, progress_cb, NULL);
+    if (tailhttp_stream_begin(conn, "application/zip", "X-Extra: yes\r\n") != 0) return;
+    uint8_t buf[50000];
+    bool ok = true;
+    for (uint64_t off = 0; ok && off < bytes;) {
+        size_t n = sizeof(buf);
+        if (n > bytes - off) n = (size_t)(bytes - off);
+        for (size_t i = 0; i < n; ++i) buf[i] = (uint8_t)((off + i) % 251);
+        ok = tailhttp_stream_write(conn, buf, n) == 0 && tailhttp_stream_write(conn, buf, 0) == 0;
+        off += n;
+        if (fail_at && off >= fail_at) ok = false;
+    }
+    g_progress.ok = tailhttp_stream_end(conn, ok) == 0;
+    g_progress.finished = true;
+}
+
+static void send_tracked_file(host_ctx_t *ctx, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    char name[128] = {0};
+    char full[PATH_MAX];
+    tailhttp_query_param(req, "name", name, sizeof(name));
+    if (!sanitize_name(name, name, sizeof(name))) return;
+    snprintf(full, sizeof(full), "%s/%s", ctx->upload_dir, name);
+    memset(&g_progress, 0, sizeof(g_progress));
+    g_progress.cancel_at = query_u64(req, "cancel_at");
+    tailhttp_set_progress(conn, progress_cb, NULL);
+    g_progress.ok = tailhttp_send_file(conn, full, "application/octet-stream", NULL) == 0;
+    g_progress.finished = true;
+}
+
 static void on_request_cb(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     host_ctx_t *ctx = (host_ctx_t *)userdata;
 
@@ -67,6 +124,34 @@ static void on_request_cb(tailhttp_conn_t *conn, const tailhttp_req_t *req, void
         tr_jb_kv_bool(&jb, "ok", true);
         tr_jb_kv_str(&jb, "service", "tailhttp");
         tr_jb_kv_uint(&jb, "port", tailhttp_port(ctx->srv));
+        tr_jb_obj_end(&jb);
+        size_t len = 0;
+        char *json = tr_jb_take(&jb, &len);
+        tailhttp_send_json(conn, 200, json, len, NULL);
+        free(json);
+        return;
+    }
+
+    if (strcmp(req->path, "/api/stream") == 0) {
+        send_stream(conn, req);
+        return;
+    }
+
+    if (strcmp(req->path, "/api/file") == 0) {
+        send_tracked_file(ctx, conn, req);
+        return;
+    }
+
+    if (strcmp(req->path, "/api/progress") == 0) {
+        tr_jb_t jb;
+        tr_jb_init(&jb, 192);
+        tr_jb_obj_begin(&jb);
+        tr_jb_kv_uint(&jb, "sent", g_progress.sent);
+        tr_jb_kv_uint(&jb, "queued", g_progress.queued);
+        tr_jb_kv_int(&jb, "calls", g_progress.calls);
+        tr_jb_kv_bool(&jb, "wentBack", g_progress.went_back);
+        tr_jb_kv_bool(&jb, "finished", g_progress.finished);
+        tr_jb_kv_bool(&jb, "ok", g_progress.ok);
         tr_jb_obj_end(&jb);
         size_t len = 0;
         char *json = tr_jb_take(&jb, &len);

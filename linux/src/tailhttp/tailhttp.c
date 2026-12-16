@@ -123,6 +123,8 @@ static void *conn_worker(void *arg) {
         conn->body_complete = true;
         conn->send_failed = false;
         conn->is_head = false;
+        conn->progress = NULL;
+        conn->body_sent = 0;
 
         tailhttp_req_t req;
         parse_status_t ps = tailhttp_parse_request_head(conn, &req);

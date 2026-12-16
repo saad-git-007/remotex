@@ -21,6 +21,10 @@ struct tailhttp_conn {
     bool body_complete;
     bool send_failed;
     bool is_head;
+    tailhttp_progress_cb progress; /* RemoteX: follows the response body, NULL if unused */
+    void *progress_data;
+    uint64_t body_sent;
+    bool http10; /* RemoteX: the client can't read a chunked response */
     tailhttp_server_t *srv;
 };
 

@@ -69,6 +69,25 @@ int tailhttp_send_error(tailhttp_conn_t *conn, int status, const char *message,
                         const char *code, bool auth_required);
 int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *content_type,
                        const char *extra_headers);
+/*
+ * RemoteX: follow the body of this request's response while tailhttp_send_file or
+ * tailhttp_stream_write sends it. sent counts body bytes given to the socket and queued
+ * those the other end hasn't acknowledged yet. Once everything is sent, the callback
+ * keeps running until nothing is queued. Return false to stop: the connection is reset.
+ */
+typedef bool (*tailhttp_progress_cb)(uint64_t sent, uint64_t queued, void *userdata);
+void tailhttp_set_progress(tailhttp_conn_t *conn, tailhttp_progress_cb cb, void *userdata);
+
+/*
+ * RemoteX: send a 200 response whose length isn't known in advance (chunked, or ended by
+ * closing the connection for HTTP/1.0). Transfers share the pacer with file downloads.
+ * Call end with ok = false when the content is incomplete: the connection is reset, so
+ * the client reports a failed transfer instead of keeping a cut-off file.
+ */
+int tailhttp_stream_begin(tailhttp_conn_t *conn, const char *content_type,
+                          const char *extra_headers);
+int tailhttp_stream_write(tailhttp_conn_t *conn, const void *data, size_t len);
+int tailhttp_stream_end(tailhttp_conn_t *conn, bool ok);
 int tailhttp_serve_static(tailhttp_conn_t *conn, const char *web_dir, const char *req_path);
 
 bool tailhttp_const_time_eq(const char *a, const char *b);

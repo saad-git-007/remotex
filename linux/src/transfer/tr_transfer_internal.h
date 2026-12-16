@@ -21,6 +21,10 @@ typedef struct {
     char token[64];
     char path[PATH_MAX];
     char name[256];
+    bool folder;       /* RemoteX: sent as a ZIP file */
+    bool cancelled;
+    uint32_t run;      /* counts the times the download was started */
+    tr_download_progress_t progress;
     uint64_t expires_at_ms;
 } download_entry_t;
 

@@ -359,7 +359,8 @@ void tr_host_handle_download(tr_host_t *host, tailhttp_conn_t *conn, const tailh
     }
     char path[PATH_MAX] = {0};
     char name[256] = {0};
-    if (!tr_transfer_lookup_download(host->transfer, token, path, sizeof(path), name, sizeof(name))) {
+    bool folder = false;
+    if (!tr_transfer_lookup_download(host->transfer, token, path, sizeof(path), name, sizeof(name), &folder)) {
         tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
         return;
     }
@@ -384,7 +385,5 @@ void tr_host_handle_download(tr_host_t *host, tailhttp_conn_t *conn, const tailh
              "X-Frame-Options: DENY\r\n"
              "Content-Disposition: attachment; filename=\"%s\"; filename*=UTF-8''%s\r\n",
              ascii, encoded);
-    if (tailhttp_send_file(conn, path, "application/octet-stream", extra) != 0) {
-        tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
-    }
+    tr_host_send_download(host, conn, token, path, folder, extra);
 }

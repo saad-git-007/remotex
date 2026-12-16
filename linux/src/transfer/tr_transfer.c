@@ -537,13 +537,14 @@ int tr_transfer_finish_upload(tr_transfer_t *t, tr_upload_handle_t *h) {
 }
 
 bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
-                                   const char *display_name,
+                                   const char *display_name, bool folder, uint64_t total,
                                    char *token_out, size_t token_cap) {
     if (!t || !filepath || !token_out || token_cap < 33) return false;
     char resolved[PATH_MAX];
     if (!realpath(filepath, resolved)) return false;
     struct stat st;
-    if (stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    if (stat(resolved, &st) != 0) return false;
+    if (folder ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) return false;
 
     char tok[33];
     if (!random_hex(tok, 16)) return false;
@@ -554,6 +555,8 @@ bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
     int oldest = 0;
     uint64_t oldest_exp = UINT64_MAX;
     for (int i = 0; i < TR_MAX_DOWNLOADS; ++i) {
+        /* One that is still being sent keeps its slot, so its progress can be read. */
+        if (t->downloads[i].progress.state == TR_DOWNLOAD_RUNNING && t->downloads[i].in_use) continue;
         if (t->downloads[i].in_use && t->downloads[i].expires_at_ms <= now) {
             t->downloads[i].in_use = false;
         }
@@ -566,11 +569,14 @@ bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
     }
     if (slot < 0) slot = oldest;
     download_entry_t *e = &t->downloads[slot];
+    memset(e, 0, sizeof(*e));
     e->in_use = true;
     snprintf(e->token, sizeof(e->token), "%s", tok);
     snprintf(e->path, sizeof(e->path), "%s", resolved);
     snprintf(e->name, sizeof(e->name), "%s",
              (display_name && display_name[0]) ? display_name : "download");
+    e->folder = folder;
+    e->progress.total = total;
     e->expires_at_ms = now + TR_DOWNLOAD_TTL_MS;
     pthread_mutex_unlock(&t->mu);
 
@@ -580,20 +586,88 @@ bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
 
 bool tr_transfer_lookup_download(tr_transfer_t *t, const char *token,
                                  char *path_out, size_t path_cap,
-                                 char *name_out, size_t name_cap) {
+                                 char *name_out, size_t name_cap, bool *folder_out) {
     if (!t || !token || !token[0]) return false;
     uint64_t now = monotonic_ms();
     bool found = false;
     pthread_mutex_lock(&t->mu);
     for (int i = 0; i < TR_MAX_DOWNLOADS; ++i) {
         download_entry_t *e = &t->downloads[i];
-        if (e->in_use && e->expires_at_ms > now && tailhttp_const_time_eq(e->token, token)) {
+        if (e->in_use && !e->cancelled && e->expires_at_ms > now && tailhttp_const_time_eq(e->token, token)) {
             if (path_out && path_cap > 0) snprintf(path_out, path_cap, "%s", e->path);
             if (name_out && name_cap > 0) snprintf(name_out, name_cap, "%s", e->name);
+            if (folder_out) *folder_out = e->folder;
             found = true;
             break;
         }
     }
     pthread_mutex_unlock(&t->mu);
     return found;
+}
+
+/* Caller holds t->mu. Finds expired links too: a long download outlives its link. */
+static download_entry_t *find_download(tr_transfer_t *t, const char *token) {
+    if (!token || !token[0]) return NULL;
+    for (int i = 0; i < TR_MAX_DOWNLOADS; ++i) {
+        download_entry_t *e = &t->downloads[i];
+        if (e->in_use && tailhttp_const_time_eq(e->token, token)) return e;
+    }
+    return NULL;
+}
+
+uint32_t tr_transfer_download_start(tr_transfer_t *t, const char *token) {
+    uint32_t run = 0;
+    pthread_mutex_lock(&t->mu);
+    download_entry_t *e = find_download(t, token);
+    if (e) {
+        if (++e->run == 0) e->run = 1;
+        run = e->run;
+        e->progress = (tr_download_progress_t){ .state = TR_DOWNLOAD_RUNNING, .total = e->progress.total };
+    }
+    pthread_mutex_unlock(&t->mu);
+    return run;
+}
+
+bool tr_transfer_download_update(tr_transfer_t *t, const char *token, uint32_t run,
+                                 uint64_t read, uint64_t sent, uint64_t queued) {
+    bool go_on = true;
+    pthread_mutex_lock(&t->mu);
+    download_entry_t *e = find_download(t, token);
+    if (e && e->cancelled) {
+        go_on = false;
+    } else if (e && e->run == run) {
+        e->progress.read = read;
+        e->progress.sent = sent;
+        e->progress.queued = queued < sent ? queued : sent;
+    }
+    pthread_mutex_unlock(&t->mu);
+    return go_on;
+}
+
+void tr_transfer_download_finish(tr_transfer_t *t, const char *token, uint32_t run, bool ok) {
+    pthread_mutex_lock(&t->mu);
+    download_entry_t *e = find_download(t, token);
+    if (e && e->run == run && e->progress.state == TR_DOWNLOAD_RUNNING) {
+        e->progress.state = ok ? TR_DOWNLOAD_DONE : TR_DOWNLOAD_FAILED;
+    }
+    pthread_mutex_unlock(&t->mu);
+}
+
+bool tr_transfer_download_progress(tr_transfer_t *t, const char *token, tr_download_progress_t *out) {
+    pthread_mutex_lock(&t->mu);
+    const download_entry_t *e = find_download(t, token);
+    if (e) *out = e->progress;
+    pthread_mutex_unlock(&t->mu);
+    return e != NULL;
+}
+
+bool tr_transfer_download_cancel(tr_transfer_t *t, const char *token) {
+    pthread_mutex_lock(&t->mu);
+    download_entry_t *e = find_download(t, token);
+    if (e && e->progress.state != TR_DOWNLOAD_DONE) {
+        e->cancelled = true;
+        e->progress.state = TR_DOWNLOAD_CANCELLED;
+    }
+    pthread_mutex_unlock(&t->mu);
+    return e != NULL;
 }

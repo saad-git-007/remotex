@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #ifdef __linux__
@@ -17,6 +18,10 @@
 #endif
 #include <time.h>
 #include <unistd.h>
+#include <linux/sockios.h>
+
+/* A response that makes no progress for this long has failed (same as SO_SNDTIMEO). */
+#define TAILHTTP_DRAIN_STALL_MS 30000
 
 typedef struct {
     pthread_mutex_t mu;
@@ -309,6 +314,50 @@ int tailhttp_send_error(tailhttp_conn_t *conn, int status, const char *message,
     return rc;
 }
 
+void tailhttp_set_progress(tailhttp_conn_t *conn, tailhttp_progress_cb cb, void *userdata) {
+    if (!conn) return;
+    conn->progress = cb;
+    conn->progress_data = userdata;
+}
+
+/* Give up on a response that has started: the reset tells the client it is incomplete. */
+static int stream_fail(tailhttp_conn_t *conn) {
+    struct linger reset = { .l_onoff = 1, .l_linger = 0 };
+    setsockopt(conn->fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+    conn->send_failed = true;
+    conn->keep_alive = false;
+    return -1;
+}
+
+/* Count len body bytes as sent. False if the transfer was cancelled. */
+static bool note_sent(tailhttp_conn_t *conn, size_t len) {
+    conn->body_sent += len;
+    if (!conn->progress) return true;
+    int queued = 0;
+    if (ioctl(conn->fd, SIOCOUTQ, &queued) != 0 || queued < 0) queued = 0;
+    return conn->progress(conn->body_sent, (uint64_t)queued, conn->progress_data);
+}
+
+/* Wait until the other end has everything, so "finished" isn't reported too early. */
+static bool drain_sent(tailhttp_conn_t *conn) {
+    if (!conn->progress) return true;
+    for (int stalled_ms = 0, last = INT_MAX; stalled_ms < TAILHTTP_DRAIN_STALL_MS;) {
+        if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) return false;
+        struct pollfd pfd = { .fd = conn->fd, .events = 0 };
+        int prc = poll(&pfd, 1, 0);
+        if (prc > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) return false;
+        int queued = 0;
+        if (ioctl(conn->fd, SIOCOUTQ, &queued) != 0) return true;
+        if (!conn->progress(conn->body_sent, (uint64_t)queued, conn->progress_data)) return false;
+        if (queued <= 0) return true;
+        stalled_ms = queued < last ? 0 : stalled_ms + 20;
+        last = queued;
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    return false;
+}
+
 static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,
                               uint64_t remaining, bool pace_transfer) {
     uint8_t buf[65536];
@@ -346,8 +395,9 @@ static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,
         }
         offset += r;
         remaining -= (uint64_t)r;
+        if (!note_sent(conn, (size_t)r)) return stream_fail(conn);
     }
-    return 0;
+    return drain_sent(conn) ? 0 : stream_fail(conn);
 }
 
 int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *content_type,
@@ -403,6 +453,7 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
         }
         uint64_t cap_bps = pace_transfer ? tailhttp_pacer_current_cap_bps() : 0;
         size_t max_slice = (cap_bps > 0) ? (128u * 1024u) : (4u * 1024u * 1024u);
+        if (conn->progress && max_slice > 256u * 1024u) max_slice = 256u * 1024u;
         size_t slice = remaining > max_slice ? max_slice : (size_t)remaining;
         ssize_t sent = sendfile(conn->fd, fd, &offset, slice);
         if (sent < 0) {
@@ -424,6 +475,10 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
             return -1;
         }
         remaining -= (uint64_t)sent;
+        if (!note_sent(conn, (size_t)sent)) {
+            close(fd);
+            return stream_fail(conn);
+        }
         if (pace_transfer) {
             tailhttp_pacer_pace(conn, (size_t)sent, false);
             if (remaining > 0 && conn->srv &&
@@ -436,12 +491,63 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
         }
     }
     close(fd);
-    return 0;
+    return drain_sent(conn) ? 0 : stream_fail(conn);
 #else
     int rc = send_file_fallback(conn, fd, offset, remaining, pace_transfer);
     close(fd);
     return rc;
 #endif
+}
+
+int tailhttp_stream_begin(tailhttp_conn_t *conn, const char *content_type,
+                          const char *extra_headers) {
+    if (!conn || conn->response_sent || conn->send_failed) return -1;
+    if (conn->http10 || !conn_can_keep_alive(conn, 200)) conn->keep_alive = false;
+    conn->response_sent = true;
+    char hdr[4096];
+    int n = snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "%s"
+        "X-Content-Type-Options: nosniff\r\n"
+        "Connection: %s\r\n"
+        "%s"
+        "\r\n",
+        content_type ? content_type : "application/octet-stream",
+        conn->http10 ? "" : "Transfer-Encoding: chunked\r\n",
+        conn->keep_alive ? "keep-alive" : "close",
+        extra_headers ? extra_headers : "");
+    if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+        return stream_fail(conn);
+    }
+    return 0;
+}
+
+int tailhttp_stream_write(tailhttp_conn_t *conn, const void *data, size_t len) {
+    if (!conn || !conn->response_sent || conn->send_failed) return -1;
+    if (len == 0 || conn->is_head) return 0; /* an empty chunk would end the response */
+    if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+        return stream_fail(conn);
+    }
+    char size_line[24];
+    int n = snprintf(size_line, sizeof(size_line), "%zx\r\n", len);
+    if ((!conn->http10 && send_all(conn->fd, size_line, (size_t)n) < 0) ||
+        send_all(conn->fd, data, len) < 0 ||
+        (!conn->http10 && send_all(conn->fd, "\r\n", 2) < 0)) {
+        return stream_fail(conn);
+    }
+    if (!note_sent(conn, len)) return stream_fail(conn);
+    tailhttp_pacer_pace(conn, len, false);
+    return 0;
+}
+
+int tailhttp_stream_end(tailhttp_conn_t *conn, bool ok) {
+    if (!conn || !conn->response_sent) return -1;
+    if (!ok || conn->send_failed) return stream_fail(conn);
+    if (conn->is_head) return 0;
+    if (!conn->http10 && send_all(conn->fd, "0\r\n\r\n", 5) < 0) return stream_fail(conn);
+    return drain_sent(conn) ? 0 : stream_fail(conn);
 }
 
 int tailhttp_serve_static(tailhttp_conn_t *conn, const char *web_dir, const char *req_path) {
