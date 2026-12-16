@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx8 (2026-12-15)
 
 ### Fixed
 - After Tailscale was switched off and on again, `remotex status` kept reporting "listener
