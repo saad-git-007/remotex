@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx10 (2026-12-16)
 
 ### Added
 - **Windows** in the toolbar, on Xorg hosts: the open windows of the remote desktop, with
