@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx9 (2026-12-16)
 
 ### Added
 - **Full screen** on phones and tablets: the toolbar button that computers already had.
