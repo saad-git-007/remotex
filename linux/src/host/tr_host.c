@@ -281,16 +281,30 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
         return false;
     }
 
+    /*
+     * RemoteX: our `tailscale serve` child keeps running, and keeps its port, while Tailscale
+     * is off, so a new one couldn't start once Tailscale is back on: stop it here. When only
+     * the status check failed, the child and its mapping are fine, so leave them alone.
+     */
+    bool switched_off = fresh.backend_state[0] != '\0' && !fresh.running;
+    tr_ts_serve_proc_t old = { .pid = 0, .out_fd = -1 };
+
     pthread_mutex_lock(&host->mu);
     if (!host->stopping) {
         host->ts = fresh;
-        host->serve_started = false;
+        if (switched_off) {
+            old = host->serve_proc;
+            host->serve_proc = (tr_ts_serve_proc_t){ .pid = 0, .out_fd = -1 };
+            host->serve_started = false;
+            host->serve_owned = false;
+        }
         snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
         if (fresh.hostname[0]) {
             snprintf(host->hostname, sizeof(host->hostname), "%s", fresh.hostname);
         }
     }
     pthread_mutex_unlock(&host->mu);
+    tr_tailscale_serve_kill(&old); /* can take seconds, so not while holding the lock */
     return true;
 }
 

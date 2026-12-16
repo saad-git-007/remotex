@@ -351,5 +351,11 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_zip.py"
         --bin $<TARGET_FILE:test_zip>
     )
+    add_test(
+      NAME test_tailscale_serve
+      COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_tailscale_serve.py"
+        --bin $<TARGET_FILE:remotex>
+    )
   endif()
 endif()
