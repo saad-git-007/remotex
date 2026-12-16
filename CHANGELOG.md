@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx11 (2026-12-16)
 
 ### Fixed
 - **Snap apps open on extra displays.** Firefox and Chromium installed as snaps (as on
