@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx7 (2026-12-15)
 
 ### Added
 - Folder downloads. Tick a folder in the **Files** panel and press **Download ZIP**: the
