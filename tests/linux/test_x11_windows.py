@@ -128,7 +128,11 @@ from gi.repository import Gtk
 w = Gtk.Window(); hb = Gtk.HeaderBar(); hb.set_show_close_button(True); hb.set_title(sys.argv[1])
 w.set_titlebar(hb); w.set_default_size(460, 320)
 rgb = [int(sys.argv[2][i:i + 2], 16) / 255 for i in (1, 3, 5)]
-da = Gtk.DrawingArea(); da.connect("draw", lambda _w, cr: (cr.set_source_rgb(*rgb), cr.paint()))
+def draw(_w, cr):
+    cr.set_source_rgb(*rgb)
+    cr.paint()
+    return True
+da = Gtk.DrawingArea(); da.connect("draw", draw)
 w.add(da); w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
 '''
 
@@ -324,8 +328,14 @@ def main() -> int:
             for wid in [v.strip() for v in stack.split(",")][::-1]:
                 t = run(["xprop", "-id", wid, "_NET_WM_NAME"]).split("=", 1)[-1].strip()
                 titles.append(f"{wid} {t}")
+            logs = ""
+            for name in ("gtk.log", "tk.log"):
+                path = tmp / name
+                if path.exists() and path.stat().st_size:
+                    tail = path.read_text(errors="replace").strip().splitlines()[-6:]
+                    logs += f"\n      {name}: " + "\n        ".join(tail)
             return f"\n      stacking, top first: {titles}\n      active: {hex(active_window())}" \
-                   f"\n      screenshot: {shot}"
+                   f"\n      screenshot: {shot}{logs}"
         except Exception as e:  # noqa: BLE001
             return f"\n      (no evidence: {e})"
 
