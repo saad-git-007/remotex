@@ -384,6 +384,21 @@ def main() -> int:
                 raise Fail(f"{name}: screen shows {(r, g, b)} at {fx},{fy} of {rect}, "
                            f"expected {(wr, wg, wb)}")
 
+    def colors_settle(pairs, timeout=3.0):
+        """Each window shows its colour in its rectangle. Apps repaint after a resize in
+        their own time, so read the screen again until they all have, or time runs out."""
+        deadline = time.monotonic() + timeout
+        while True:
+            shot = screenshot()
+            try:
+                for rect, name in pairs:
+                    color_at(shot, rect, name)
+                return
+            except Fail:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+
     base = f"http://127.0.0.1:{args.port}"
 
     def http(method, path, body=None, origin=base, raw=None):
@@ -536,7 +551,7 @@ def main() -> int:
                     raise Fail(f"result {r}")
                 tile_before[r["id"]] = r["before"]
             time.sleep(0.4)
-            shot = screenshot()
+            painted = []
             for n, z in zip(order, QUARTERS):
                 want = zone_rect(work, z)
                 got = visible(ids[n])
@@ -545,7 +560,8 @@ def main() -> int:
                 st = win_state(ids[n])
                 if st & {"maximized_vert", "maximized_horz", "hidden"}:
                     raise Fail(f"{n} still {st}")
-                color_at(shot, want, n)
+                painted.append((want, n))
+            colors_settle(painted)
             if active_window() != ids["alpha"]:
                 raise Fail(f"focused {active_window()}, expected alpha {ids['alpha']}")
             zones = {w["id"]: w["zone"] for w in body["windows"]}
