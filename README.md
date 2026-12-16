@@ -107,6 +107,8 @@ them.
 | **Copy on the desktop, paste on the phone** | Not sent to the viewer | Each desktop copy is pushed to the viewer as it happens (XFixes), so Ctrl+C on the PC reaches the phone's clipboard |
 | **File manager** | Files only go from the viewer to the host, by drag and drop, into `~/Downloads`, the Desktop or the clipboard. A Linux host can't send files back. | A **Files** button in the toolbar browses the host's home folder. Upload files or folders into the folder shown, from a phone too, and download files and whole folders (as ZIP files) from the host to the viewing device. Each transfer shows a progress bar with the percentage, size and speed. |
 | **Cmd key on a Mac or iPad keyboard** | Sent as Super, so Cmd shortcuts open GNOME menus | Sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+A work as they do on the Mac |
+| **Arranging windows** | Not available | A **Windows** button in the toolbar lists the desktop's windows and puts the one you pick in a quarter, a half or full screen, or tiles up to four, one in each quarter, with Undo. The top bar and dock stay free. Only windows move: displays and their resolution are never changed |
+| **More displays** | Not available | Up to four displays in all: the desktop and up to three extra displays, each a separate desktop that RemoteX starts and stops (Xvfb with openbox). Add them from the display menu. **All displays** shows them together, two side by side or four in a 2×2 grid, all live: click or type in any of them, or enlarge one. Apps open on an extra display from its **Apps** button, and text copied on one display can be pasted on any. The desktop's screen, its resolution and the Xorg configuration are never changed |
 | **Phone toolbar and mouse** | No full-screen button on phones and tablets; the mouse buttons have one size | The toolbar runs the screen's width with bigger buttons, has **Full screen** (where the browser allows it; iPhones don't) and **Settings**, where the mouse buttons and scroll wheel can be sized from 25% to 200% |
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
@@ -135,7 +137,9 @@ them.
 - **macOS and Windows hosts.** RemoteX runs on Linux only.
 - **Wayland.** RemoteX can't control a GNOME or KDE Wayland session. The upstream Wayland
   backend still builds (`-DREMOTEX_BACKEND=wayland`), but RemoteX doesn't test it beyond CI.
-- **Virtual displays** on Linux. Use a real screen or the Xorg dummy driver.
+- **Extending the desktop onto a virtual screen** on Linux. Extra displays are separate
+  desktops: windows can't be dragged from one to another, and they have no GPU
+  acceleration. To extend the desktop itself, use a real screen or the Xorg dummy driver.
 - **Dropping files onto a window.** Dropped files are saved to `~/Downloads`. On Hyprland,
   TailRemote drops them onto the window under the cursor.
 - **Arch / Omarchy packaging** and its Waybar module.
@@ -414,6 +418,39 @@ paste from the phone clipboard, sticky Ctrl, Caps Lock, that the keyboard map is
 its original state after the host exits, the mouse dock's layout, and every toolbar
 button, full screen and the mouse size setting, with the dock's buttons and wheel still
 reaching the desktop at other sizes.
+
+The window test, `tests/linux/test_x11_windows.py`, runs the host on a private Xvfb display
+with openbox, or with `--wm gnome` a private GNOME Shell that has its own session bus, its own
+empty system bus and a throwaway home, so it can't reach the desktop's session or any system
+service. It checks windows with `xprop`, `xwininfo` and the colours of a screenshot: four
+quarters to the pixel, halves, full screen, maximized and minimized windows, a GTK window
+that draws its own title bar, a terminal that sizes in whole characters, a window too big
+for a quarter, Undo, refused and random requests, a window closing as it moves, and that
+the displays are the same at the end. With `--viewer` it also drives the Windows panel on
+a computer and on a phone. CI runs it with openbox.
+
+The display test, `tests/linux/test_x11_displays.py`, runs the host on a private Xvfb
+"desktop" with a throwaway home and displays folder. It checks, with `xdpyinfo`, `xhost`,
+`xprop`, `xclip` and the process table:
+
+- three extra displays the size of the desktop, letting in only this user and no TCP, and
+  a fourth refused;
+- apps opening on the display asked for and nowhere else, and each display's own window list;
+- one clipboard across all displays, including text a viewer pastes;
+- the displays surviving a host restart, and the host surviving an extra display's X
+  server being killed;
+- removal stopping a display's apps and cleaning up its files;
+- the desktop's screens being the same at the end, with nothing left running.
+
+`--systemd` runs the displays as transient units of your systemd user manager. `--viewer`
+drives **All displays** in Chromium on a computer and on a phone:
+
+- adding displays, and each display's picture where the grid says;
+- clicks and typing reaching the right window on the right display;
+- Apps, enlarging a display and going back, and removing displays;
+- the host's CPU use with four displays moving.
+
+CI runs it without the viewer.
 
 They need `Xvfb`, `xev`, `xclock`, `xclip`, Playwright with Chromium, and OpenCV. A real
 VA-API or NVENC GPU is also required, which is why CI runs the build, unit tests and

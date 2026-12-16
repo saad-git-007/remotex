@@ -1,7 +1,10 @@
 #include "tr_host_internal.h"
+
+#include "tr_vdisplay.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
 #include "transfer/tr_files.h"
+#include "tr_windows.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -30,6 +33,38 @@ void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
         tr_jb_kv_arr_begin(jb, "modes");
         tr_jb_arr_end(jb);
     }
+    if (tr_vdisplay_is_id(d->id)) {
+        /* An extra display on Xorg: a desktop of its own, always the main display's size. */
+        tr_jb_kv_str(jb, "kind", "extra");
+        tr_jb_kv_bool(jb, "resizable", false);
+        tr_jb_kv_bool(jb, "apps", true);
+    } else if (tr_grid_is_id(d->id)) {
+        /* "All displays": where each display sits in the frame, as fractions of it. */
+        tr_jb_kv_str(jb, "kind", "grid");
+        tr_jb_kv_bool(jb, "resizable", false);
+        tr_grid_layout_t l;
+        if (tr_grid_layout_current(&l) && l.width > 0 && l.height > 0) {
+            tr_jb_kv_int(jb, "columns", l.cols);
+            tr_jb_kv_int(jb, "rows", l.rows);
+            tr_jb_kv_arr_begin(jb, "tiles");
+            for (int i = 0; i < l.count; ++i) {
+                const tr_grid_tile_t *t = &l.tiles[i];
+                tr_jb_obj_begin(jb);
+                tr_jb_kv_str(jb, "id", t->id);
+                tr_jb_kv_str(jb, "name", t->name);
+                tr_jb_kv_double(jb, "x", (double)t->x / l.width);
+                tr_jb_kv_double(jb, "y", (double)t->y / l.height);
+                tr_jb_kv_double(jb, "w", (double)t->width / l.width);
+                tr_jb_kv_double(jb, "h", (double)t->height / l.height);
+                tr_jb_kv_double(jb, "cellX", (double)t->cell_x / l.width);
+                tr_jb_kv_double(jb, "cellY", (double)t->cell_y / l.height);
+                tr_jb_kv_double(jb, "cellW", (double)t->cell_w / l.width);
+                tr_jb_kv_double(jb, "cellH", (double)t->cell_h / l.height);
+                tr_jb_obj_end(jb);
+            }
+            tr_jb_arr_end(jb);
+        }
+    }
     tr_jb_obj_end(jb);
 }
 
@@ -54,6 +89,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
     tr_jb_kv_bool(&jb, "accessibility", true);
     tr_jb_kv_bool(&jb, "fileBrowser", !tr_files_disabled());
+    tr_jb_kv_bool(&jb, "windowLayout", tr_windows_available());
 
     tr_jb_kv_arr_begin(&jb, "codecs");
     if (hevc) tr_jb_str(&jb, "H265");
@@ -78,7 +114,24 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
     tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
+    if (tr_vdisplay_backend()) {
+        /* Xorg: extra displays are separate X servers (tr_vdisplay.h), four displays in all. */
+        int monitors = 0, extra = 0;
+        for (int i = 0; i < disp_count; ++i) {
+            if (tr_vdisplay_is_id(displays[i].id)) extra++;
+            else if (!tr_grid_is_id(displays[i].id)) monitors++;
+        }
+        int allowed = TR_GRID_MAX - (monitors > 0 ? monitors : 1);
+        if (allowed > TR_VDISPLAY_MAX) allowed = TR_VDISPLAY_MAX;
+        if (allowed < 0) allowed = 0;
+        tr_jb_kv_bool(&jb, "virtualDisplays", tr_vdisplay_supported() && allowed > 0);
+        tr_jb_kv_str(&jb, "virtualDisplayKind", "desktop");
+        tr_jb_kv_int(&jb, "maxDisplays", TR_GRID_MAX);
+        tr_jb_kv_int(&jb, "extraDisplays", extra);
+        tr_jb_kv_int(&jb, "extraDisplaysAllowed", allowed);
+    } else {
+        tr_jb_kv_bool(&jb, "virtualDisplays", true);
+    }
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
 
     tr_jb_kv_arr_begin(&jb, "sessions");

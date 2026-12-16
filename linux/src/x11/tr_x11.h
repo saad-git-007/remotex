@@ -36,6 +36,26 @@ bool tr_x11_display_configured(void);
 /* Open a new connection to $DISPLAY. Returns NULL on failure. */
 Display *tr_x11_open(void);
 
+/*
+ * Open a connection to the X server that shows this RemoteX display: an extra
+ * display's own server for its id ("virtual-2" ...), else $DISPLAY. Returns NULL
+ * when that extra display isn't running: never falls back to the desktop.
+ */
+Display *tr_x11_open_for(const char *display_id);
+
+/* The X server name ("…:20") a display id is on; "" means $DISPLAY. False if that extra display isn't running. */
+bool tr_x11_server_for(const char *display_id, char *out, size_t out_cap);
+
+/*
+ * True once the server of a connection from tr_x11_open_for has gone away.
+ * Only extra displays' connections survive that; losing the desktop's server
+ * still ends the process, as it always has.
+ */
+bool tr_x11_lost(Display *dpy);
+
+/* Close a connection from tr_x11_open or tr_x11_open_for. */
+void tr_x11_close(Display *dpy);
+
 /* Enumerate monitors via RandR 1.5 (falls back to the whole screen). Returns count. */
 int tr_x11_list_monitors(Display *dpy, tr_x11_monitor_t *out, int max_out);
 

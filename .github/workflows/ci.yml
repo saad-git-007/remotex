@@ -44,6 +44,18 @@ jobs:
           ./build-x11/remotex --version | grep -q 'linux/x11'
           ./build-x11/remotex --help | grep -q 'remotex qr'
 
+      - name: Window arrangement test (Xvfb and openbox)
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb openbox x11-utils x11-apps x11-xserver-utils dbus-daemon \
+            python3-tk python3-gi gir1.2-gtk-3.0
+          python3 tests/linux/test_x11_windows.py --bin build-x11/remotex --wm openbox
+
+      - name: Extra displays test (Xvfb and openbox)
+        run: |
+          sudo apt-get install -y --no-install-recommends xclip
+          python3 tests/linux/test_x11_displays.py --bin build-x11/remotex
+
   linux-deb:
     name: Linux .deb package (Ubuntu 24.04)
     runs-on: ubuntu-24.04

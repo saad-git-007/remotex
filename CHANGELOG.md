@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Windows** in the toolbar, on Xorg hosts: the open windows of the remote desktop, with
+  where each one is. Pick one and put it in a quarter, the left or right half, or full
+  screen. **Tile** puts the most recent windows side by side: two as halves, three as a
+  half and two quarters, four in quarters. **Undo** puts back what moved last.
+  - The top bar and the dock stay free.
+  - Terminals are sized in whole characters without spilling into the next quarter.
+  - A window that can't be made that small is placed as close as it allows, and the
+    panel says so.
+  - Only windows move: displays and their resolution are never changed.
+- **More displays**, on Xorg hosts: up to four in all, the desktop and up to three extra
+  displays. Each extra display is a separate desktop of its own, the size of the
+  desktop's screen, that RemoteX starts and stops (Xvfb with openbox).
+  - Add one from the display menu, or from the empty cell of the grid. **All displays**
+    shows them together: two side by side, three or four in a 2×2 grid. Every display is
+    live: click in one to work in it. Typing goes to the one clicked last, outlined in
+    blue. The button on a display's name shows it on its own, and the button there goes
+    back to all of them.
+  - **Apps** on an extra display's name opens the Windows panel there, with the installed
+    apps to open on it. On the grid, the Windows panel has a display picker.
+  - Text copied on any display can be pasted on all of them, and text pasted from the
+    viewer reaches whichever display it goes to.
+  - Removing a display asks first, then closes its apps.
+  - Each extra display lets in only this user, never over TCP, and has its own session
+    bus with app services only and its own settings over the desktop's. Windows can't be
+    dragged between displays, a browser needs a separate profile on each display, and
+    extra displays have no GPU acceleration.
+  - The desktop's screen, its resolution, the Xorg configuration and the login manager
+    are never changed. Extra displays keep running when the host restarts; if one stops,
+    the host keeps running and drops it.
+
+### Changed
+- On phones narrower than 360 px, the toolbar uses a little more of the screen width so
+  that its buttons stay at least 28 px wide.
+
 ## RemoteX 2.1.0-rx9 (2026-12-16)
 
 ### Added

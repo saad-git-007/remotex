@@ -7,6 +7,8 @@ import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { installFiles } from './files.js';
+import { installWindows } from './windows.js';
+import { installGrid } from './grid.js';
 import {
   $,
   clearCompletedUpdateVersion,
@@ -91,7 +93,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer;
+  let host, display, prefs, input, panels, transfer, grid, windows;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -100,6 +102,7 @@ function startViewer() {
   const getDisplay = () => display;
   const syncCursorBaked = () => {
     stage.classList.toggle('cursor-baked', !touchViewer && Boolean(display?.cursorBaked));
+    grid?.sync();   // called whenever the display changes
   };
   const setDisplay = (next) => {
     display = next;
@@ -170,6 +173,7 @@ function startViewer() {
     setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : prefs.fps + ' fps');
     $('qualityButton').title = t('toolbar.streamTitle');
     $('filesButton').hidden = host?.fileBrowser !== true;
+    $('windowsButton').hidden = host?.windowLayout !== true;
   }
 
   function refreshSound() {
@@ -311,6 +315,7 @@ function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
+      grid?.sync();
       if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
         clearCompletedUpdateVersion();
       }
@@ -356,7 +361,7 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     await viewerHzReady;
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    if (next.isVirtual && next.resizable !== false && matchViewer && !phoneViewer) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
@@ -454,6 +459,7 @@ function startViewer() {
         const status = await api('/api/status');
         if (current !== session || !isSelectionCurrent(gen)) return;
         host = status;
+        grid?.sync();
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
@@ -578,7 +584,10 @@ function startViewer() {
     softKeyboard: $('softKeyboard'),
     mode: () => prefs?.touch || 'trackpad',
     getHost,
-    send: (data) => current?.sendInput(data) ?? false,
+    send: (data) => {
+      if (data?.type === 'pointer' && data.action === 'down') grid?.notePress(data.x, data.y);
+      return current?.sendInput(data) ?? false;
+    },
     cancelPending: () => current?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
@@ -592,7 +601,10 @@ function startViewer() {
     phoneViewer,
     input,
     getHost,
-    setHost: (next) => { host = next; },
+    setHost: (next) => {
+      host = next;
+      grid?.sync();
+    },
     getDisplay,
     setDisplay,
     getPrefs,
@@ -613,6 +625,7 @@ function startViewer() {
     onHostUpdate: receiveHostUpdate,
     onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
+    addExtraDisplay: () => grid.addDisplay(),
   });
   installFiles({
     button: $('filesButton'),
@@ -623,6 +636,33 @@ function startViewer() {
     uploadToFolder: transfer.uploadToFolder,
     download: transfer.download,
     touchViewer,
+    showToast: (msg, ms) => transfer.showToast(msg, ms),
+  });
+  windows = installWindows({
+    button: $('windowsButton'),
+    panel,
+    content: $('panelContent'),
+    openPanel: panels.openPanel,
+    closePanel: panels.closePanel,
+    getDisplay: () => display,
+    getHost,
+    getFocusedDisplayId: () => grid?.focusedDisplayId,
+  });
+  grid = installGrid({
+    root: $('viewer'),
+    before: $('connection'),
+    stage,
+    zoom,
+    getHost,
+    setHost: (next) => {
+      host = next;
+      grid?.sync();
+    },
+    getDisplay,
+    selectDisplay,
+    beginSelection,
+    isSelectionCurrent,
+    openApps: (id) => windows.openFor(id),
     showToast: (msg, ms) => transfer.showToast(msg, ms),
   });
   const { refreshTouchMode } = installMobileUI({

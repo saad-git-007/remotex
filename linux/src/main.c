@@ -1,3 +1,4 @@
+#include "tr_vdisplay.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
@@ -867,6 +868,12 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         print_help();
         return 0;
+    }
+    if (strcmp(argv[1], "virtual-display-run") == 0) {
+        return tr_vdisplay_run_main(argc, argv);
+    }
+    if (strcmp(argv[1], "virtual-display-open") == 0) {
+        return tr_vdisplay_open_main(argc, argv);
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);

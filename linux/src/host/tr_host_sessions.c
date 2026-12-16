@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_vdisplay.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -272,29 +273,31 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         }
         int new_fps = s->fps;
         const tr_jv_t *fv = tr_jv_get(body, "fps");
-        if (fv && tr_host_parse_valid_fps(fv, &new_fps)) s->fps = new_fps;
-        pthread_mutex_lock(&s->media_mu);
-        tr_capture_t *old_cap = s->cap;
-        s->cap = NULL;
-        pthread_mutex_unlock(&s->media_mu);
-        if (old_cap) {
-            tr_capture_stop(old_cap);
-            tr_capture_destroy(old_cap);
+        bool fps_changed = fv && tr_host_parse_valid_fps(fv, &new_fps) && new_fps != s->fps;
+        s->fps = new_fps;
+        /*
+         * Already showing that extra display, or "All displays" as it is laid out now:
+         * nothing to rebuild. Viewers ask again after the host has moved them itself.
+         */
+        bool same = !fps_changed && strcmp(s->display_id, disp_id) == 0 &&
+                    (tr_vdisplay_is_id(disp_id) || tr_grid_is_id(disp_id));
+        if (same && tr_grid_is_id(disp_id)) {
+            tr_grid_layout_t now;
+            same = tr_grid_layout_current(&now) && tr_grid_layout_equal(&s->grid_layout, &now);
         }
-        snprintf(s->display_id, sizeof(s->display_id), "%s", disp_id);
-        if (s->input) {
-            tr_input_set_output(s->input, s->display_id);
-        }
-        tr_capture_t *new_cap = tr_host_create_capture(s);
-        int crc = new_cap ? tr_capture_start(new_cap) : -1;
-        if (crc == 0) {
+        if (same) {
             pthread_mutex_lock(&s->media_mu);
-            s->cap = new_cap;
+            same = s->cap != NULL;
             pthread_mutex_unlock(&s->media_mu);
-        } else if (new_cap) {
-            tr_capture_destroy(new_cap);
         }
-        atomic_store(&s->force_idr, true);
+        if (same) {
+            atomic_store(&s->force_idr, true);
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_json(conn, 200, "{}", 2, NULL);
+            return;
+        }
+        int crc = tr_host_switch_display_locked(host, s, disp_id);
         pthread_mutex_unlock(&host->mu);
         tr_json_free(body);
         if (crc != 0) {
@@ -306,6 +309,35 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     tailhttp_send_error(conn, 404, "Not found", NULL, false);
+}
+
+int tr_host_switch_display_locked(tr_host_t *host, tr_session_t *s, const char *display_id) {
+    (void)host;
+    pthread_mutex_lock(&s->media_mu);
+    tr_capture_t *old_cap = s->cap;
+    s->cap = NULL;
+    pthread_mutex_unlock(&s->media_mu);
+    if (old_cap) {
+        tr_capture_stop(old_cap);
+        tr_capture_destroy(old_cap);
+    }
+    snprintf(s->display_id, sizeof(s->display_id), "%s", display_id);
+    memset(&s->grid_layout, 0, sizeof(s->grid_layout));
+    if (tr_grid_is_id(s->display_id)) tr_grid_layout_current(&s->grid_layout);
+    if (s->input) {
+        tr_input_set_output(s->input, s->display_id);
+    }
+    tr_capture_t *new_cap = tr_host_create_capture(s);
+    int crc = new_cap ? tr_capture_start(new_cap) : -1;
+    if (crc == 0) {
+        pthread_mutex_lock(&s->media_mu);
+        s->cap = new_cap;
+        pthread_mutex_unlock(&s->media_mu);
+    } else if (new_cap) {
+        tr_capture_destroy(new_cap);
+    }
+    atomic_store(&s->force_idr, true);
+    return crc;
 }
 
 static void compute_virtual_pixels(int logical_w, int logical_h, bool hidpi,
@@ -378,6 +410,7 @@ static void send_virtual_display_response(tailhttp_conn_t *conn, const char *out
 }
 
 void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    if (tr_host_handle_extra_displays(host, conn, req)) return;
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/displays") == 0) {
         tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
         int w = (int)tr_jv_i64(tr_jv_get(body, "width"), 1920);

@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "x11/tr_clipboard_bridge.h"
 #include "tr_settings.h"
 
 #include <dirent.h>
@@ -380,6 +381,7 @@ static void *reaper_thread_main(void *arg) {
 
         tr_host_reap_stale_sessions(host);
         cleanup_idle_virtual_display(host);
+        tr_host_check_displays(host);
         if (serve_child_died(host)) ts_needs_recovery = true;
         uint64_t now = tr_host_now_ms();
         bool periodic_check = (now >= last_ts_check_ms && (now - last_ts_check_ms) >= 30000ULL);
@@ -578,6 +580,7 @@ int tr_host_start(tr_host_t *host) {
         host->reaper_started = true;
     }
     if (!host->clip_watch) host->clip_watch = tr_clipboard_watch_start(on_desktop_clipboard_changed, host);
+    tr_clipboard_bridge_start();
 
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
@@ -590,6 +593,7 @@ void tr_host_stop(tr_host_t *host) {
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     pthread_mutex_unlock(&host->mu);
+    tr_clipboard_bridge_stop();
     tr_clipboard_watch_stop(host->clip_watch);
     host->clip_watch = NULL;
     if (host->reaper_started) {

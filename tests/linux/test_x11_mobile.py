@@ -528,8 +528,8 @@ def main() -> int:
                     _assert(bar["r"] - bar["l"] >= min(w - 16, 600) - 1, f"toolbar only {bar['r'] - bar['l']:.0f}px wide at {w}x{h}")
                     _assert(bar["b"] - bar["t"] >= 56, f"toolbar only {bar['b'] - bar['t']:.0f}px tall at {w}x{h}")
                     ids = [b["id"] for b in buttons]
-                    for want in ("pinBarButton", "displayButton", "qualityButton", "filesButton", "sound",
-                                 "mouseButton", "keyboardButton", "settingsButton", "full"):
+                    for want in ("pinBarButton", "displayButton", "windowsButton", "qualityButton", "filesButton",
+                                 "sound", "mouseButton", "keyboardButton", "settingsButton", "full"):
                         _assert(want in ids, f"{want} missing from the toolbar at {w}x{h}: {ids}")
                     for b in buttons:
                         _assert(b["l"] >= bar["l"] - 0.5 and b["r"] <= bar["r"] + 0.5, f"{b['id']} sticks out at {w}x{h}")
@@ -548,8 +548,9 @@ def main() -> int:
                 if pin() != "true":
                     tap("#pinBarButton", in_toolbar=True)
                     wait_for(lambda: pin() == "true", 3, "toolbar pinned")
-                for button, view in (("#displayButton", "other"), ("#qualityButton", "other"),
-                                     ("#filesButton", "files"), ("#settingsButton", "settings")):
+                for button, view in (("#displayButton", "other"), ("#windowsButton", "windows"),
+                                     ("#qualityButton", "other"), ("#filesButton", "files"),
+                                     ("#settingsButton", "settings")):
                     tap(button, in_toolbar=True)
                     wait_for(lambda: page.evaluate(ui_js)["panel"] == view, 5, f"{button} panel")
                     _assert(page.evaluate(f"document.querySelector('{button}').getAttribute('aria-expanded')") == "true",
@@ -577,7 +578,7 @@ def main() -> int:
                 wait_for(lambda: fs() == ["viewer", "true"], 5, "full screen")
                 tap("#full", in_toolbar=True)
                 wait_for(lambda: fs() == ["", "false"], 5, "full screen left")
-                notes.append("all 9 buttons tapped")
+                notes.append("all 10 buttons tapped")
 
                 # Settings: the size controls, shown live on the dock.
                 base = dock_width()

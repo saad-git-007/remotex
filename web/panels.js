@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
+import { canAddDisplay } from './grid.js';
 import {
   MOUSE_SIZE_DEFAULT,
   MOUSE_SIZE_MAX,
@@ -93,6 +94,7 @@ export function installPanels({
   onHostUpdate,
   onCodecChange,
   showToast,
+  addExtraDisplay,
 }) {
   const content = $('panelContent');
   let activeTrigger = null;
@@ -234,7 +236,10 @@ export function installPanels({
     const renderDisplayList = (hostData) => {
       const nodes = [el('div', t('panel.displays'), 'sectionLabel first')];
       const activeDisplay = getDisplay();
-      for (const d of hostData.displays || []) {
+      const ownDesktops = hostData.virtualDisplayKind === 'desktop';
+      // "All displays" first, then each display.
+      const listed = [...(hostData.displays || [])].sort((a, b) => (b.kind === 'grid') - (a.kind === 'grid'));
+      for (const d of listed) {
         const isCurrent = d.id === activeDisplay?.id;
         const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
         const main = el('button', null, 'displayRowMain');
@@ -245,10 +250,18 @@ export function installPanels({
         check.setAttribute('aria-hidden', 'true');
         const info = el('span', null, 'rowInfo');
         const scaleText = Number((d.pixelWidth / d.width).toFixed(2)) + '×';
-        info.append(
-          el('span', d.name, 'rowTitle'),
-          el('span', `${d.width} × ${d.height} · ${scaleText}`, 'rowMeta'),
-        );
+        let meta = `${d.width} × ${d.height} · ${scaleText}`;
+        if (d.kind === 'grid') {
+          const n = d.tiles?.length || 0;
+          meta = d.rows > 1
+            ? t('displays.gridMeta', { n, cols: d.columns, rows: d.rows })
+            : t('displays.gridMetaRow', { n });
+        } else if (d.kind === 'extra') {
+          meta = `${d.width} × ${d.height} · ${t('displays.extraMeta')}`;
+        }
+        info.append(el('span', d.name, 'rowTitle'), el('span', meta, 'rowMeta'));
+        if (d.kind) row.dataset.kind = d.kind;
+        row.dataset.display = d.id;
         main.append(check, info);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;
@@ -265,7 +278,58 @@ export function installPanels({
         link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: d.name }));
         actions.append(link);
 
-        if (d.isVirtual) {
+        if (d.kind === 'extra') {
+          // Removing closes the apps open on it: ask in the row first.
+          const remove = el('button', '×', 'rowIconBtn danger');
+          remove.type = 'button';
+          remove.title = t('displays.remove', { name: d.name });
+          remove.setAttribute('aria-label', t('displays.remove', { name: d.name }));
+          remove.onclick = () => {
+            clearDisplayError();
+            const ask = el('div', null, 'displayConfirm');
+            ask.setAttribute('role', 'group');
+            ask.append(el('span', t('displays.removeConfirm', { name: d.name }), 'displayConfirmText'));
+            const yes = el('button', t('displays.removeYes'), 'panelActionBtn danger');
+            yes.type = 'button';
+            const no = el('button', t('displays.removeNo'), 'panelActionBtn');
+            no.type = 'button';
+            no.onclick = () => {
+              ask.remove();
+              remove.disabled = false;
+              remove.focus();
+            };
+            yes.onclick = async () => {
+              yes.disabled = no.disabled = true;
+              const removalGeneration = getSelectionGeneration();
+              try {
+                await api('/api/displays/' + encodeURIComponent(d.id), 'DELETE');
+                if (!isSelectionCurrent(removalGeneration)) return;
+                const refreshed = await api('/api/status');
+                if (!isSelectionCurrent(removalGeneration)) return;
+                setHost(refreshed);
+                const shown = getDisplay()?.id;
+                if (shown === d.id || (shown && !refreshed.displays.some((item) => item.id === shown))) {
+                  closePanel();
+                  const fallback =
+                    refreshed.displays.find((item) => item.kind === 'grid') ||
+                    refreshed.displays.find((item) => item.primary) ||
+                    refreshed.displays[0];
+                  if (fallback) await selectDisplay(fallback, true);
+                } else if (listBox.isConnected) {
+                  renderDisplayList(refreshed);
+                }
+              } catch (error) {
+                yes.disabled = no.disabled = false;
+                showDisplayError(error.message);
+              }
+            };
+            ask.append(yes, no);
+            remove.disabled = true;
+            row.after(ask);
+            no.focus();
+          };
+          actions.append(remove);
+        } else if (d.isVirtual) {
           const remove = el('button', '×', 'rowIconBtn danger');
           remove.type = 'button';
           remove.title = t('panel.removeVirtual');
@@ -300,7 +364,22 @@ export function installPanels({
         nodes.push(row);
       }
 
-      if (hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
+      if (ownDesktops && canAddDisplay(hostData) && addExtraDisplay) {
+        const max = hostData.maxDisplays || 4;
+        const total = (hostData.displays || []).filter((d) => d.kind !== 'grid').length;
+        const add = el('button', null, 'addVirtualRow addDisplayRow');
+        add.type = 'button';
+        add.title = t('displays.addTitle', { max });
+        add.append(el('span', t('displays.add')), el('span', t('displays.count', { n: total, max }), 'addCount'));
+        add.onclick = () => {
+          clearDisplayError();
+          closePanel();
+          addExtraDisplay();
+        };
+        nodes.push(add);
+      } else if (ownDesktops && hostData.extraDisplaysAllowed > 0) {
+        nodes.push(el('p', t('displays.full', { max: hostData.maxDisplays || 4 }), 'sub displayFull'));
+      } else if (!ownDesktops && hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
         const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
         add.type = 'button';
         add.title = t('panel.addVirtualTitle');
@@ -341,7 +420,7 @@ export function installPanels({
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
 
-    const showModes = !phoneViewer && hostSnapshot.displayModes !== false;
+    const showModes = !phoneViewer && hostSnapshot.displayModes !== false && getDisplay()?.resizable !== false;
     let modeHost = null;
     const renderModeControls = (hostData) => {
       if (!modeHost || !showModes) return;
@@ -420,7 +499,9 @@ export function installPanels({
     const listSignature = (h) =>
       JSON.stringify([
         h.virtualDisplays !== false,
-        (h.displays || []).map((d) => [d.id, d.name, d.width, d.height, d.pixelWidth, d.pixelHeight, Boolean(d.isVirtual), Boolean(d.canRestore)]),
+        h.extraDisplays ?? null,
+        h.extraDisplaysAllowed ?? null,
+        (h.displays || []).map((d) => [d.id, d.name, d.width, d.height, d.pixelWidth, d.pixelHeight, Boolean(d.isVirtual), Boolean(d.canRestore), d.kind ?? null, d.tiles?.length ?? 0]),
       ]);
     const initialSignature = listSignature(hostSnapshot);
 

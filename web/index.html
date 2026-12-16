@@ -17,6 +17,8 @@
     <link rel="modulepreload" href="/dock-size.js" />
     <link rel="modulepreload" href="/download.js" />
     <link rel="modulepreload" href="/files.js" />
+    <link rel="modulepreload" href="/windows.js" />
+    <link rel="modulepreload" href="/grid.js" />
     <link rel="modulepreload" href="/i18n.js" />
     <link rel="modulepreload" href="/input.js" />
     <link rel="modulepreload" href="/input-sender.js" />
@@ -182,6 +184,15 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.display">Display</span>
           <span class="badgeDot" id="displayMismatchDot" hidden aria-hidden="true"></span>
+        </button>
+        <button id="windowsButton" hidden aria-haspopup="dialog" aria-expanded="false" title="Arrange the windows of the remote computer" data-i18n-title="toolbar.windowsTitle">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.25" />
+            <rect x="9" y="1.75" width="5.25" height="5.25" rx="1.25" />
+            <rect x="1.75" y="9" width="5.25" height="5.25" rx="1.25" />
+            <rect x="9" y="9" width="5.25" height="5.25" rx="1.25" />
+          </svg>
+          <span class="btnLabel" data-i18n="toolbar.windows">Windows</span>
         </button>
         <button id="qualityButton" aria-haspopup="dialog" aria-expanded="false">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

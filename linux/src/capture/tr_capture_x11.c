@@ -18,6 +18,9 @@
 
 #include "tr_capture.h"
 #include "x11/tr_x11.h"
+#include "tr_capture_grid.h"
+#include "tr_grid.h"
+#include "tr_vdisplay.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -63,6 +66,7 @@ typedef struct {
 
 struct tr_capture {
     char display_id[64];
+    tr_grid_capture_t *grid;   /* "All displays": everything below is unused */
     int target_fps;
     tr_frame_cb on_frame;
     tr_cursor_cb on_cursor;
@@ -111,6 +115,44 @@ static int64_t mono_us(void) {
 
 /* ---------------------------------------------------------------- displays */
 
+/* The desktop's monitors and the running extra displays, as grid sources. */
+static int grid_sources(const tr_x11_monitor_t *mons, int n, tr_grid_src_t *out) {
+    int count = 0;
+    for (int pass = 0; pass < 2; ++pass) {          /* primary first */
+        for (int i = 0; i < n && count < TR_GRID_MAX; ++i) {
+            if (mons[i].primary != (pass == 0)) continue;
+            tr_grid_src_t *g = &out[count++];
+            memset(g, 0, sizeof(*g));
+            snprintf(g->id, sizeof(g->id), "%s", mons[i].name);
+            if (n == 1) snprintf(g->name, sizeof(g->name), "Display 1");
+            else snprintf(g->name, sizeof(g->name), "%s", mons[i].name);
+            g->width = mons[i].width;
+            g->height = mons[i].height;
+        }
+    }
+    tr_vdisplay_t vd[TR_VDISPLAY_MAX];
+    int nv = tr_vdisplay_list(vd, TR_VDISPLAY_MAX);
+    for (int i = 0; i < nv && count < TR_GRID_MAX; ++i) {
+        tr_grid_src_t *g = &out[count++];
+        memset(g, 0, sizeof(*g));
+        snprintf(g->id, sizeof(g->id), "%s", vd[i].id);
+        snprintf(g->name, sizeof(g->name), "%s", vd[i].name);
+        g->width = vd[i].width;
+        g->height = vd[i].height;
+    }
+    return count;
+}
+
+bool tr_grid_layout_current(tr_grid_layout_t *out) {
+    Display *dpy = tr_x11_open();
+    if (!dpy) return false;
+    tr_x11_monitor_t mons[TR_X11_MAX_MONITORS];
+    int n = tr_x11_list_monitors(dpy, mons, TR_X11_MAX_MONITORS);
+    XCloseDisplay(dpy);
+    tr_grid_src_t src[TR_GRID_MAX];
+    return tr_grid_layout_make(src, grid_sources(mons, n, src), out);
+}
+
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) return -1;
     Display *dpy = tr_x11_open();
@@ -133,6 +175,35 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
         d->scale = 1.0f;
         d->primary = mons[i].primary;
         d->headless = false;
+    }
+
+    /* Extra displays (tr_vdisplay.h): each its own X server. */
+    tr_vdisplay_t vd[TR_VDISPLAY_MAX];
+    int nv = tr_vdisplay_list(vd, TR_VDISPLAY_MAX);
+    for (int i = 0; i < nv && count < max_out; ++i) {
+        tr_display_t *d = &out[count++];
+        memset(d, 0, sizeof(*d));
+        snprintf(d->id, sizeof(d->id), "%s", vd[i].id);
+        snprintf(d->name, sizeof(d->name), "%s", vd[i].name);
+        d->width = vd[i].width;
+        d->height = vd[i].height;
+        d->refresh_hz = 60;
+        d->scale = 1.0f;
+        d->headless = true;
+    }
+
+    /* "All displays", once there are two or more. */
+    tr_grid_src_t src[TR_GRID_MAX];
+    tr_grid_layout_t layout;
+    if (count < max_out && tr_grid_layout_make(src, grid_sources(mons, n, src), &layout)) {
+        tr_display_t *d = &out[count++];
+        memset(d, 0, sizeof(*d));
+        snprintf(d->id, sizeof(d->id), "%s", TR_GRID_ID);
+        snprintf(d->name, sizeof(d->name), "%s", TR_GRID_NAME);
+        d->width = layout.width;
+        d->height = layout.height;
+        d->refresh_hz = 60;
+        d->scale = 1.0f;
     }
     return count;
 }
@@ -327,16 +398,17 @@ static bool slots_equal(const x11_slot_t *a, const x11_slot_t *b) {
 /* ------------------------------------------------------------ X lifecycle */
 
 static bool open_x(tr_capture_t *cap) {
-    cap->dpy = tr_x11_open();
+    cap->dpy = tr_x11_open_for(cap->display_id);
     if (!cap->dpy) {
-        fprintf(stderr, "[capture] cannot open X display (DISPLAY=%s)\n",
+        fprintf(stderr, "[capture] cannot open X display for %s (DISPLAY=%s)\n",
+                cap->display_id[0] ? cap->display_id : "the desktop",
                 getenv("DISPLAY") ? getenv("DISPLAY") : "unset");
         return false;
     }
     cap->root = DefaultRootWindow(cap->dpy);
     if (!tr_x11_find_monitor(cap->dpy, cap->display_id, &cap->mon)) {
         fprintf(stderr, "[capture] no monitors found\n");
-        XCloseDisplay(cap->dpy);
+        tr_x11_close(cap->dpy);
         cap->dpy = NULL;
         return false;
     }
@@ -389,12 +461,15 @@ static bool open_x(tr_capture_t *cap) {
 
 static void close_x(tr_capture_t *cap) {
     if (!cap->dpy) return;
-    slots_free_all(cap);
-    if (cap->damage) {
-        XDamageDestroy(cap->dpy, cap->damage);
-        cap->damage = 0;
+    bool lost = tr_x11_lost(cap->dpy);
+    if (lost) {
+        /* The server is gone: nothing to detach there, just free our side. */
+        for (int i = 0; i < TR_X11_SLOTS; ++i) cap->slots[i].shm_attached = false;
     }
-    XCloseDisplay(cap->dpy);
+    slots_free_all(cap);
+    if (cap->damage && !lost) XDamageDestroy(cap->dpy, cap->damage);
+    cap->damage = 0;
+    tr_x11_close(cap->dpy);
     cap->dpy = NULL;
 }
 
@@ -525,6 +600,10 @@ static void *capture_thread_main(void *arg) {
     const int xfd = ConnectionNumber(cap->dpy);
 
     while (!atomic_load(&cap->stop_req)) {
+        if (tr_x11_lost(cap->dpy)) {
+            fprintf(stderr, "[capture] %s went away\n", cap->display_id);
+            break;
+        }
         bool geometry_changed = false;
         if (handle_x_events(cap, &geometry_changed)) {
             pending = true;
@@ -716,6 +795,16 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (display_id && display_id[0]) {
         snprintf(cap->display_id, sizeof(cap->display_id), "%s", display_id);
     }
+    if (tr_grid_is_id(cap->display_id)) {
+        cap->grid = tr_grid_capture_create(target_fps, on_frame, userdata);
+        if (!cap->grid) {
+            close(cap->wake_fd);
+            pthread_cond_destroy(&cap->mb_cv);
+            pthread_mutex_destroy(&cap->mb_mu);
+            free(cap);
+            return NULL;
+        }
+    }
     cap->target_fps = target_fps > 0 ? target_fps : 60;
     cap->on_frame = on_frame;
     cap->on_cursor = on_cursor;
@@ -730,6 +819,12 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
 
 int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) return -1;
+    if (cap->grid) {
+        if (tr_grid_capture_start(cap->grid) != 0) return -1;
+        atomic_store(&cap->active, true);
+        cap->started = true;
+        return 0;
+    }
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
     if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
@@ -742,6 +837,12 @@ int tr_capture_start(tr_capture_t *cap) {
 
 void tr_capture_stop(tr_capture_t *cap) {
     if (!cap || !cap->started) return;
+    if (cap->grid) {
+        tr_grid_capture_stop(cap->grid);
+        atomic_store(&cap->active, false);
+        cap->started = false;
+        return;
+    }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
     wake_capture_thread(cap);
@@ -751,6 +852,10 @@ void tr_capture_stop(tr_capture_t *cap) {
 
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     if (!cap) return;
+    if (cap->grid) {
+        tr_grid_capture_set_show_cursor(cap->grid, show);
+        return;
+    }
     if (atomic_exchange(&cap->show_cursor, show) != show) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
@@ -763,6 +868,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
 
 void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) return;
+    if (cap->grid) {
+        tr_grid_capture_request_settle(cap->grid);
+        return;
+    }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
 }
@@ -770,6 +879,10 @@ void tr_capture_request_settle(tr_capture_t *cap) {
 void tr_capture_destroy(tr_capture_t *cap) {
     if (!cap) return;
     tr_capture_stop(cap);
+    if (cap->grid) {
+        tr_grid_capture_destroy(cap->grid);
+        cap->grid = NULL;
+    }
     if (cap->wake_fd >= 0) {
         close(cap->wake_fd);
         cap->wake_fd = -1;
