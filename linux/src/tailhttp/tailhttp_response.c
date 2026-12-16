@@ -20,7 +20,11 @@
 #include <unistd.h>
 #include <linux/sockios.h>
 
-/* A response that makes no progress for this long has failed (same as SO_SNDTIMEO). */
+/*
+ * How long to wait for the client to take what's left once a response has been handed to
+ * the kernel (same as SO_SNDTIMEO). After that the response counts as sent and the kernel
+ * delivers the rest on its own: a download the browser pauses near its end still arrives.
+ */
 #define TAILHTTP_DRAIN_STALL_MS 30000
 
 typedef struct {
@@ -338,7 +342,12 @@ static bool note_sent(tailhttp_conn_t *conn, size_t len) {
     return conn->progress(conn->body_sent, (uint64_t)queued, conn->progress_data);
 }
 
-/* Wait until the other end has everything, so "finished" isn't reported too early. */
+/*
+ * Wait until the other end has everything, so "finished" isn't reported too early. False
+ * only if the connection failed, the server is stopping or the transfer was cancelled;
+ * a client that stops reading for TAILHTTP_DRAIN_STALL_MS is no reason to reset, which
+ * would throw away the bytes already on their way.
+ */
 static bool drain_sent(tailhttp_conn_t *conn) {
     if (!conn->progress) return true;
     for (int stalled_ms = 0, last = INT_MAX; stalled_ms < TAILHTTP_DRAIN_STALL_MS;) {
@@ -355,7 +364,7 @@ static bool drain_sent(tailhttp_conn_t *conn) {
         struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
         nanosleep(&ts, NULL);
     }
-    return false;
+    return true;
 }
 
 static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,

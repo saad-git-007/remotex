@@ -87,6 +87,19 @@ static const char *leaf_of(const char *abs_path) {
     return leaf[0] ? leaf : "files";
 }
 
+/*
+ * The name the viewer asked for: the last part of rel. For a link that's the link's own
+ * name, which the files panel shows and the transfer row uses, not its target's.
+ */
+static void requested_leaf(const char *rel, const char *abs_path, char *out, size_t cap) {
+    size_t end = strlen(rel);
+    while (end > 0 && rel[end - 1] == '/') end--;
+    size_t start = end;
+    while (start > 0 && rel[start - 1] != '/') start--;
+    if (end > start) snprintf(out, cap, "%.*s", (int)(end - start), rel + start);
+    else snprintf(out, cap, "%s", leaf_of(abs_path));
+}
+
 /* "<folder>.zip", with a long folder name cut between characters to make it fit. */
 static void zip_name(const char *leaf, char *out, size_t cap) {
     size_t n = strlen(leaf);
@@ -141,7 +154,8 @@ static bool zip_to_response(const void *data, size_t len, uint64_t read, void *u
     return tailhttp_stream_write(d->conn, data, len) == 0;
 }
 
-static bool send_folder_zip(download_t *d, const char *abs_path, const char *extra_headers) {
+static bool send_folder_zip(download_t *d, const char *abs_path, const char *name,
+                            const char *extra_headers) {
     tailhttp_conn_t *conn = d->conn;
     char root[PATH_MAX];
     struct stat st;
@@ -150,23 +164,29 @@ static bool send_folder_zip(download_t *d, const char *abs_path, const char *ext
         tailhttp_send_error(conn, 404, "That folder no longer exists.", NULL, false);
         return false;
     }
+    /* The folder inside the ZIP is called what the ZIP is: "Current.zip" holds "Current/". */
+    char top[256];
+    size_t n = strlen(name);
+    if (n > 4 && strcmp(name + n - 4, ".zip") == 0) n -= 4;
+    snprintf(top, sizeof(top), "%.*s", (int)n, name);
     if (tailhttp_stream_begin(conn, "application/zip", extra_headers) != 0) return false;
     /* Anything that goes wrong from here on resets the connection, so the browser reports
      * a failed download and never keeps half a ZIP file. */
-    tr_zip_result_t rc = tr_zip_folder(root, abs_path, leaf_of(abs_path), TR_ZIP_MAX_ITEMS,
+    tr_zip_result_t rc = tr_zip_folder(root, abs_path, top[0] ? top : leaf_of(abs_path), TR_ZIP_MAX_ITEMS,
                                        zip_to_response, d, NULL);
     return tailhttp_stream_end(conn, rc == TR_ZIP_OK) == 0;
 }
 
 void tr_host_send_download(tr_host_t *host, tailhttp_conn_t *conn, const char *token,
-                           const char *abs_path, bool folder, const char *extra_headers) {
+                           const char *abs_path, const char *name, bool folder,
+                           const char *extra_headers) {
     download_t d = {
         .transfer = host->transfer, .conn = conn, .token = token, .folder = folder,
         .run = tr_transfer_download_start(host->transfer, token),
     };
     tailhttp_set_progress(conn, on_progress, &d);
     bool ok = folder
-        ? send_folder_zip(&d, abs_path, extra_headers)
+        ? send_folder_zip(&d, abs_path, name, extra_headers)
         : tailhttp_send_file(conn, abs_path, "application/octet-stream", extra_headers) == 0;
     tailhttp_set_progress(conn, NULL, NULL);
     tr_transfer_download_finish(host->transfer, token, d.run, ok);
@@ -215,16 +235,17 @@ void tr_host_handle_files_fetch(tr_host_t *host, tailhttp_conn_t *conn, const ta
         return;
     }
     tr_zip_stats_t stats = {0};
-    char name[256];
+    char leaf[256], name[256];
+    requested_leaf(rel, abs_path, leaf, sizeof(leaf));
     if (zip) {
         if (!scan_folder(conn, root, abs_path, &stats)) return;
-        zip_name(leaf_of(abs_path), name, sizeof(name));
+        zip_name(leaf, name, sizeof(name));
     } else {
         if (access(abs_path, R_OK) != 0) {
             tailhttp_send_error(conn, 403, "That file can't be read.", NULL, false);
             return;
         }
-        snprintf(name, sizeof(name), "%s", leaf_of(abs_path));
+        snprintf(name, sizeof(name), "%s", leaf);
         struct stat st;
         if (stat(abs_path, &st) == 0 && st.st_size > 0) stats.bytes = (uint64_t)st.st_size;
     }

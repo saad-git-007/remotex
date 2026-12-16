@@ -6,15 +6,51 @@
  *   test_zip write ROOT DIR MAX_ITEMS TOP_NAME OUT_FILE [STOP_AFTER_BYTES]
  *
  * Prints "result=N files=N folders=N bytes=N skipped=N read=N".
+ *
+ * Disk errors, through -Wl,--wrap (see CMakeLists.txt):
+ *   RX_ZIP_READDIR_FAIL_AFTER=N  readdir() fails with EIO after N entries
+ *   RX_ZIP_STAT_FAIL=NAME        fstatat() on NAME fails with RX_ZIP_STAT_ERRNO (default EIO)
  */
 #include "transfer/tr_files.h"
 #include "transfer/tr_zip.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+struct dirent *__real_readdir(DIR *dir);
+int __real_fstatat(int dfd, const char *name, struct stat *st, int flags);
+struct dirent *__wrap_readdir(DIR *dir);
+int __wrap_fstatat(int dfd, const char *name, struct stat *st, int flags);
+
+struct dirent *__wrap_readdir(DIR *dir) {
+    static long left = -2;
+    if (left == -2) {
+        const char *v = getenv("RX_ZIP_READDIR_FAIL_AFTER");
+        left = v ? atol(v) : -1;
+    }
+    if (left == 0) {
+        errno = EIO;
+        return NULL;
+    }
+    if (left > 0) left--;
+    return __real_readdir(dir);
+}
+
+int __wrap_fstatat(int dfd, const char *name, struct stat *st, int flags) {
+    const char *fail = getenv("RX_ZIP_STAT_FAIL");
+    if (fail && strcmp(fail, name) == 0) {
+        const char *e = getenv("RX_ZIP_STAT_ERRNO");
+        errno = e ? atoi(e) : EIO;
+        return -1;
+    }
+    return __real_fstatat(dfd, name, st, flags);
+}
 
 typedef struct {
     FILE *out;

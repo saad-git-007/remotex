@@ -30,6 +30,10 @@ export function downloadInfoIsFresh(item, preparedCount, now) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stopped = () => new Error(t('transfer.downloadStopped'));
 const tokenUrl = (path, token) => `${path}?token=${encodeURIComponent(token)}`;
+// Makes a prepared link useless on the host at once, rather than when it expires.
+const cancelLink = (info) => {
+  if (info?.token) api('/api/files/cancel', 'POST', { token: info.token }).catch(() => {});
+};
 
 function clickLink(href, name) {
   const link = document.createElement('a');
@@ -81,9 +85,6 @@ async function fetchInPage(info, zip, { signal, onFraction }) {
 }
 
 async function leaveToBrowser(info, { signal, onFraction, onWaiting }) {
-  signal.addEventListener('abort', () => {
-    api('/api/files/cancel', 'POST', { token: info.token }).catch(() => {});
-  });
   clickLink(tokenUrl('/api/files/download', info.token), info.name);
   const started = performance.now();
   let heardAt = started;
@@ -109,10 +110,13 @@ async function leaveToBrowser(info, { signal, onFraction, onWaiting }) {
 // queue is the transfers list. Returns start(items), where each item is
 // { name, path, dir, size } and path is relative to the remote home folder.
 export function createDownloader(queue) {
-  async function prepare(item) {
-    item.info = await api('/api/files/fetch', 'POST', item.dir ? { path: item.path, zip: true } : { path: item.path });
+  async function prepare(item, signal) {
+    const info = await api('/api/files/fetch', 'POST', item.dir ? { path: item.path, zip: true } : { path: item.path });
+    cancelLink(item.info); // a link prepared earlier and now replaced
+    item.info = info;
     item.infoAt = performance.now();
-    item.size = Number(item.info.bytes) || 0;
+    item.size = Number(info.bytes) || 0;
+    if (signal.aborted) cancelLink(info); // cancelled while this one was being prepared
   }
 
   return async function start(list) {
@@ -124,7 +128,12 @@ export function createDownloader(queue) {
       status: 'preparing',
       items,
       topLevelNames: items.map(({ name, dir }) => ({ name: dir ? `${name}.zip` : name, isDir: dir })),
-      onCancel: () => abort.abort(),
+      // Every link prepared for this job stops working, whether its download has started,
+      // finished in the page or not begun yet.
+      onCancel: () => {
+        abort.abort();
+        for (const item of items) cancelLink(item.info);
+      },
     });
     const { signal } = abort;
     const fail = (item, err) => {
@@ -141,7 +150,7 @@ export function createDownloader(queue) {
     for (const item of folders) {
       if (signal.aborted) return 'cancelled';
       try {
-        await prepare(item);
+        await prepare(item, signal);
         job.leftOut += Number(item.info.skipped) || 0;
       } catch (err) {
         fail(item, err);
@@ -155,7 +164,7 @@ export function createDownloader(queue) {
     for (const item of items) {
       if (item.failed) continue;
       try {
-        if (!downloadInfoIsFresh(item, folders.length, performance.now())) await prepare(item);
+        if (!downloadInfoIsFresh(item, folders.length, performance.now())) await prepare(item, signal);
         if (signal.aborted) return 'cancelled';
         addUp();
         const hooks = {

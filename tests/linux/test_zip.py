@@ -6,6 +6,7 @@
 --big also checks files and offsets past 4 GiB (needs about 13 GB in the temp folder).
 """
 import argparse
+import errno
 import os
 import random
 import shutil
@@ -191,6 +192,28 @@ class ZipTest(unittest.TestCase):
                             str(self.top), "1000", "Project", str(self.out)],
                            capture_output=True, text=True, timeout=30)
         self.assertIn(f"result={ERR_READ} ", r.stdout, "a full descriptor table must not look like skipped files")
+
+    def test_disk_errors_while_listing_end_the_zip(self):
+        # A failing disk or a dropped network mount must not look like the end of a folder
+        # or a skipped file: the ZIP would be complete-looking but miss files.
+        for i in range(6):
+            (self.top / f"{i}.txt").write_text(str(i))
+        (self.top / "sub").mkdir()
+        (self.top / "sub" / "x.txt").write_text("x")
+        env = dict(os.environ, RX_ZIP_READDIR_FAIL_AFTER="4")
+        self.assertEqual(self.run_bin("write", self.home, self.top, 1000, "Project", self.out,
+                                      env=env)["result"], ERR_READ)
+        self.assertEqual(self.run_bin("scan", self.home, self.top, 1000, env=env)["result"], ERR_READ)
+        self.assertFalse(zipfile.is_zipfile(self.out))
+        for err in (errno.EIO, errno.ESTALE, errno.ENOTCONN):
+            env = dict(os.environ, RX_ZIP_STAT_FAIL="3.txt", RX_ZIP_STAT_ERRNO=str(err))
+            st = self.run_bin("write", self.home, self.top, 1000, "Project", self.out, env=env)
+            self.assertEqual(st["result"], ERR_READ, errno.errorcode[err])
+        # A file removed between listing and reading is just left out.
+        env = dict(os.environ, RX_ZIP_STAT_FAIL="3.txt", RX_ZIP_STAT_ERRNO=str(errno.ENOENT))
+        st = self.run_bin("write", self.home, self.top, 1000, "Project", self.out, env=env)
+        self.assertEqual((st["result"], st["files"], st["skipped"]), (OK, 6, 1))
+        self.check_tools()
 
     def test_files_that_change_while_being_read(self):
         grow, shrink = self.top / "grow.log", self.top / "shrink.log"
