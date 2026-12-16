@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- After Tailscale was switched off and on again, `remotex status` kept reporting "listener
+  already exists for port 7443" and the host retried every few seconds until it was
+  restarted. The host now stops its own `tailscale serve` process while Tailscale is off and
+  starts a new one when Tailscale is back. A status check that fails for a moment no longer
+  causes this either: the working link is left alone.
+
 ## RemoteX 2.1.0-rx7 (2026-12-15)
 
 ### Added
