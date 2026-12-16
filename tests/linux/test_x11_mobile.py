@@ -19,6 +19,11 @@ Android user agent) and drives the viewer's touch UI:
  11. The Ctrl+R key reaches the app as a shortcut
  12. Mouse dock layout: the bigger dock only where it fits below the picture, and
      nothing (transfer queue, stats HUD, keyboard button) overlaps or leaves the screen
+ 13. Toolbar and Settings: the toolbar runs the screen's width with every button
+     tappable (full screen enters and leaves); Settings sizes the mouse from 25% to 200%
+     with the slider (real touch drags), the -/+ buttons and Reset, as far as it fits,
+     keeps the size after a reload, and the dock's buttons and wheel still click and
+     scroll on the host at 50% and at the biggest size
 
 Usage: python3 tests/linux/test_x11_mobile.py --bin linux/build/remotex [--display :76]
 """
@@ -57,6 +62,18 @@ def ctrl_r(_event):
     text.insert('insert', '[CR]')
     return 'break'
 text.bind('<Control-Key-r>', ctrl_r)
+def record(tag, stop=False):
+    # Mouse buttons and the wheel, for the dock checks: kept in a file of their own.
+    def handler(_event):
+        with open(out + '.clicks', 'a') as f:
+            f.write(tag + '\n')
+        return 'break' if stop else None
+    return handler
+text.bind('<ButtonPress-1>', record('L'), add='+')
+text.bind('<ButtonPress-2>', record('M', True))  # no middle-click paste
+text.bind('<ButtonPress-3>', record('R'), add='+')
+text.bind('<Button-4>', record('U'), add='+')
+text.bind('<Button-5>', record('D'), add='+')
 def dump():
     with open(out + '.tmp', 'w', encoding='utf-8') as f:
         f.write(text.get('1.0', 'end-1c'))
@@ -402,6 +419,258 @@ def main() -> int:
                 return "no overlap, all on screen: " + ", ".join(seen)
             check("12. Mouse dock layout", dock_layout)
 
+            ui_js = r"""(() => {
+              const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; };
+              const shown = (e) => e && !e.hidden && e.getClientRects().length > 0;
+              const $ = (id) => document.getElementById(id);
+              const v = $('viewer');
+              return {
+                w: innerWidth, h: innerHeight, toolbar: box($('toolbar')),
+                collapsed: $('toolbar').classList.contains('collapsed'),
+                buttons: [...document.querySelectorAll('#toolbar > button')].filter(shown).map((b) => ({ id: b.id, ...box(b) })),
+                dock: shown($('mouseDock')) ? box($('mouseDock')) : null,
+                kb: shown($('dockKeyboard')) ? box($('dockKeyboard')) : null,
+                queue: shown($('transferQueue')) ? box($('transferQueue')) : null,
+                hud: shown($('statsHud')) ? box($('statsHud')) : null,
+                stacked: v.classList.contains('dock-stacked'),
+                shown: Number(v.dataset.mouseSizeShown), limited: v.dataset.mouseSizeLimited === 'true',
+                panel: $('panel').open ? ($('panel').dataset.view || 'other') : null,
+              };
+            })()"""
+
+            def clicks():
+                try:
+                    return (out_file.parent / (out_file.name + ".clicks")).read_text().split()
+                except FileNotFoundError:
+                    return []
+
+            def show_toolbar():
+                if page.evaluate(ui_js)["collapsed"]:
+                    page.evaluate("document.getElementById('revealBar').click()")
+                    wait_for(lambda: not page.evaluate(ui_js)["collapsed"], 5, "toolbar shown")
+                    time.sleep(0.35)
+
+            def tap(selector, in_toolbar=False):
+                if in_toolbar:
+                    show_toolbar()
+                b = page.locator(selector).bounding_box()
+                _assert(b and b["width"] > 0, f"{selector} isn't shown")
+                x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+                hit = page.evaluate("([x, y, s]) => !!document.elementFromPoint(x, y)?.closest(s)", [x, y, selector])
+                _assert(hit, f"{selector} is covered at its centre")
+                page.touchscreen.tap(x, y)
+                time.sleep(0.3)
+
+            def touch_drag(x0, y0, x1, y1, steps=14):
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0}]})
+                for i in range(1, steps + 1):
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                        {"x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps}]})
+                    time.sleep(0.03)
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                time.sleep(0.4)
+
+            def size_ui():
+                return page.evaluate("""(() => {
+                  const q = (s) => document.querySelector(s);
+                  return { value: q('.sizeSlider')?.value, text: q('.sizeValue')?.textContent,
+                    smaller: q('.sizeStep[aria-label="Smaller"]')?.disabled, bigger: q('.sizeStep[aria-label="Bigger"]')?.disabled,
+                    reset: q('#panelContent .panelActionBtn')?.disabled,
+                    hints: [...document.querySelectorAll('#panelContent .sizeHint')].filter((p) => !p.hidden).map((p) => p.textContent) };
+                })()""")
+
+            def open_settings():
+                if page.evaluate(ui_js)["panel"] != "settings":
+                    tap("#settingsButton", in_toolbar=True)
+                wait_for(lambda: page.evaluate(ui_js)["panel"] == "settings", 5, "Settings panel")
+
+            def close_panel():
+                page.keyboard.press("Escape")
+                wait_for(lambda: page.evaluate(ui_js)["panel"] is None, 5, "panel closed")
+
+            def dock_width():
+                return (lambda d: d["r"] - d["l"])(page.evaluate(ui_js)["dock"])
+
+            def on_screen(name, b, lay):
+                _assert(b["l"] >= -0.5 and b["r"] <= lay["w"] + 0.5 and b["t"] >= -0.5 and b["b"] <= lay["h"] + 0.5,
+                        f"{name} off screen at {lay['w']}x{lay['h']}: {b}")
+
+            def dock_clicks(label):
+                # Each dock control, tapped or dragged with a finger, reaches the host.
+                lay = page.evaluate(ui_js)
+                for name, b in (("dock", lay["dock"]), ("keyboard button", lay["kb"])):
+                    _assert(b is not None, f"{name} hidden ({label})")
+                    on_screen(name, b, lay)
+                    _assert(b["t"] >= lay["toolbar"]["b"], f"{name} under the toolbar ({label})")
+                _assert(not overlap(lay["dock"], lay["kb"]), f"keyboard button on the dock ({label})")
+                for selector, want in ((".mouseLeft", "L"), (".mouseRight", "R"), ("#mouseWheel", "M")):
+                    before = len(clicks())
+                    tap(f"#mouseDock {selector}" if selector != "#mouseWheel" else selector)
+                    wait_for(lambda: clicks()[before:].count(want) >= 1, 5, f"{want} click from {selector} ({label})")
+                wheel = page.locator("#mouseWheel").bounding_box()
+                before = len(clicks())
+                cx, cy = wheel["x"] + wheel["width"] / 2, wheel["y"] + wheel["height"] / 2
+                touch_drag(cx, cy - 10, cx, cy + 50)
+                wait_for(lambda: any(c in ("U", "D") for c in clicks()[before:]), 5, f"scrolling from the wheel ({label})")
+                return f"{label}: left, right, middle and scroll reach the host"
+
+            def toolbar_and_settings():
+                page.evaluate("document.activeElement && document.activeElement.blur()")
+                wait_for(lambda: page.evaluate("!document.getElementById('mouseDock').hidden"), 5, "mouse dock")
+                notes = []
+                # The toolbar runs the screen's width, every button fits and none overlaps.
+                for w, h in ((384, 832), (320, 640), (832, 384)):
+                    page.set_viewport_size({"width": w, "height": h})
+                    time.sleep(0.4)
+                    show_toolbar()
+                    lay = page.evaluate(ui_js)
+                    bar, buttons = lay["toolbar"], lay["buttons"]
+                    _assert(bar["r"] - bar["l"] >= min(w - 16, 600) - 1, f"toolbar only {bar['r'] - bar['l']:.0f}px wide at {w}x{h}")
+                    _assert(bar["b"] - bar["t"] >= 56, f"toolbar only {bar['b'] - bar['t']:.0f}px tall at {w}x{h}")
+                    ids = [b["id"] for b in buttons]
+                    for want in ("pinBarButton", "displayButton", "qualityButton", "filesButton", "sound",
+                                 "mouseButton", "keyboardButton", "settingsButton", "full"):
+                        _assert(want in ids, f"{want} missing from the toolbar at {w}x{h}: {ids}")
+                    for b in buttons:
+                        _assert(b["l"] >= bar["l"] - 0.5 and b["r"] <= bar["r"] + 0.5, f"{b['id']} sticks out at {w}x{h}")
+                        _assert(b["r"] - b["l"] >= 28 and b["b"] - b["t"] >= 44, f"{b['id']} too small at {w}x{h}: {b}")
+                    for a, b in zip(buttons, buttons[1:]):
+                        _assert(a["r"] <= b["l"] + 0.5, f"{a['id']} overlaps {b['id']} at {w}x{h}")
+                    notes.append(f"{w}x{h} {len(buttons)} buttons")
+                page.set_viewport_size({"width": 384, "height": 832})
+                time.sleep(0.5)
+
+                # Every toolbar button, tapped with a finger.
+                pin = lambda: page.evaluate("document.getElementById('pinBarButton').getAttribute('aria-pressed')")
+                was_pinned = pin()
+                tap("#pinBarButton", in_toolbar=True)
+                wait_for(lambda: pin() != was_pinned, 3, "pin to change")
+                if pin() != "true":
+                    tap("#pinBarButton", in_toolbar=True)
+                    wait_for(lambda: pin() == "true", 3, "toolbar pinned")
+                for button, view in (("#displayButton", "other"), ("#qualityButton", "other"),
+                                     ("#filesButton", "files"), ("#settingsButton", "settings")):
+                    tap(button, in_toolbar=True)
+                    wait_for(lambda: page.evaluate(ui_js)["panel"] == view, 5, f"{button} panel")
+                    _assert(page.evaluate(f"document.querySelector('{button}').getAttribute('aria-expanded')") == "true",
+                            f"{button} not marked open")
+                    close_panel()
+                sound = lambda: page.evaluate("document.getElementById('sound').getAttribute('aria-pressed')")
+                before = sound()
+                tap("#sound", in_toolbar=True)
+                wait_for(lambda: sound() != before, 5, "sound to toggle")
+                tap("#sound", in_toolbar=True)
+                wait_for(lambda: sound() == before, 5, "sound back")
+                tap("#mouseButton", in_toolbar=True)
+                wait_for(lambda: page.evaluate("document.getElementById('mouseDock').hidden"), 3, "mouse off")
+                open_settings()
+                _assert(any("turned off" in x for x in size_ui()["hints"]), "Settings doesn't say the mouse is off")
+                close_panel()
+                tap("#mouseButton", in_toolbar=True)
+                wait_for(lambda: not page.evaluate("document.getElementById('mouseDock').hidden"), 3, "mouse on")
+                tap("#keyboardButton", in_toolbar=True)
+                wait_for(lambda: page.evaluate("!document.getElementById('keyBar').hidden"), 5, "key bar from the toolbar")
+                page.evaluate("document.activeElement && document.activeElement.blur()")
+                wait_for(lambda: page.evaluate("!document.getElementById('mouseDock').hidden"), 5, "mouse dock back")
+                fs = lambda: page.evaluate("[document.fullscreenElement?.id || '', document.getElementById('full').dataset.fullscreen]")
+                tap("#full", in_toolbar=True)
+                wait_for(lambda: fs() == ["viewer", "true"], 5, "full screen")
+                tap("#full", in_toolbar=True)
+                wait_for(lambda: fs() == ["", "false"], 5, "full screen left")
+                notes.append("all 9 buttons tapped")
+
+                # Settings: the size controls, shown live on the dock.
+                base = dock_width()
+                open_settings()
+                ui = size_ui()
+                attrs = page.evaluate("(s => [s.min, s.max, s.step])(document.querySelector('.sizeSlider'))")
+                _assert(attrs == ["25", "200", "5"], f"slider range {attrs}")
+                _assert((ui["value"], ui["text"], ui["reset"]) == ("100", "100%", True), f"start {ui}")
+                tap('.sizeStep[aria-label="Bigger"]')
+                _assert(size_ui()["text"] == "105%", f"+ gave {size_ui()['text']}")
+                _assert(abs(dock_width() / base - 1.05) < 0.01, f"dock {dock_width() / base:.3f}x at 105%")
+                tap('.sizeStep[aria-label="Smaller"]')
+                tap('.sizeStep[aria-label="Smaller"]')
+                _assert(size_ui()["text"] == "95%", f"- gave {size_ui()['text']}")
+                slider = page.locator(".sizeSlider").bounding_box()
+                y = slider["y"] + slider["height"] / 2
+                touch_drag(slider["x"] + slider["width"] * 0.43, y, slider["x"] - 30, y)
+                ui = size_ui()
+                _assert((ui["text"], ui["smaller"], ui["bigger"]) == ("25%", True, False), f"drag to the left end: {ui}")
+                _assert(abs(dock_width() / base - 0.25) < 0.01, f"dock {dock_width() / base:.3f}x at 25%")
+                touch_drag(slider["x"] + 10, y, slider["x"] + slider["width"] + 30, y)
+                ui, lay = size_ui(), page.evaluate(ui_js)
+                _assert((ui["text"], ui["bigger"]) == ("200%", True), f"drag to the right end: {ui}")
+                _assert(lay["limited"] and lay["stacked"], f"200% on a 384px phone should be limited and stacked: {lay}")
+                _assert(any(f"Shown at {lay['shown']}%" in x for x in ui["hints"]), f"no limit hint: {ui['hints']}")
+                _assert(abs(dock_width() / base - lay["shown"] / 100) < 0.012, f"dock {dock_width() / base:.3f}x, shown {lay['shown']}%")
+                # The transfer queue and stats HUD stay clear of the stacked controls.
+                page.evaluate("""(() => {
+                  document.getElementById('transferQueue').hidden = false;
+                  document.getElementById('statsHud').hidden = false;
+                  document.getElementById('statsHudText').textContent = 'H264 · 60 fps · 12 ms · 8.4 Mb/s · direct';
+                })()""")
+                time.sleep(0.3)
+                lay = page.evaluate(ui_js)
+                for name in ("queue", "hud"):
+                    for other in ("dock", "kb"):
+                        _assert(not overlap(lay[name], lay[other]), f"{name} overlaps the {other} when stacked: {lay}")
+                page.evaluate("""(() => {
+                  document.getElementById('transferQueue').hidden = true;
+                  document.getElementById('statsHud').hidden = true;
+                })()""")
+                tap("#panelContent .panelActionBtn")
+                ui = size_ui()
+                _assert((ui["text"], ui["reset"], ui["hints"]) == ("100%", True, []), f"after Reset: {ui}")
+                _assert(abs(dock_width() / base - 1) < 0.005, "Reset didn't bring the dock back")
+                notes.append(f"25%..200% (shown {lay['shown']}% here, stacked)")
+
+                # The dock still works at other sizes.
+                for _ in range(10):
+                    tap('.sizeStep[aria-label="Smaller"]')
+                _assert(size_ui()["text"] == "50%", f"ten taps on - gave {size_ui()['text']}")
+                close_panel()
+                notes.append(dock_clicks("50%"))
+                open_settings()
+                page.evaluate("(s => { s.value = '200'; s.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('.sizeSlider'))")
+                close_panel()
+                notes.append(dock_clicks(f"{page.evaluate(ui_js)['shown']}% stacked"))
+                tap("#dockKeyboard")
+                wait_for(lambda: page.evaluate("!document.getElementById('keyBar').hidden"), 5, "key bar from the stacked dock")
+                page.evaluate("document.activeElement && document.activeElement.blur()")
+                wait_for(lambda: page.evaluate("!document.getElementById('mouseDock').hidden"), 5, "mouse dock back")
+
+                # Landscape has room for 200%, beside the keyboard button.
+                page.set_viewport_size({"width": 832, "height": 384})
+                time.sleep(0.6)
+                lay = page.evaluate(ui_js)
+                _assert((lay["shown"], lay["limited"], lay["stacked"]) == (200, False, False), f"landscape 200%: {lay}")
+                for name in ("dock", "kb"):
+                    on_screen(name, lay[name], lay)
+                    _assert(lay[name]["t"] >= lay["toolbar"]["b"], f"{name} under the toolbar in landscape")
+                _assert(not overlap(lay["dock"], lay["kb"]), "keyboard button on the dock in landscape")
+                page.set_viewport_size({"width": 384, "height": 832})
+                time.sleep(0.5)
+
+                # The size is kept on this device.
+                open_settings()
+                page.evaluate("(s => { s.value = '60'; s.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('.sizeSlider'))")
+                close_panel()
+                page.reload()
+                wait_for(lambda: (lambda st: st.get("state") == "connected" and st.get("f", 0) >= 3)(page.evaluate(STATS)), 30, "video after reload")
+                wait_for(lambda: page.evaluate("!document.getElementById('mouseDock').hidden"), 5, "mouse dock after reload")
+                time.sleep(0.5)
+                _assert(abs(dock_width() / base - 0.6) < 0.01, f"after a reload the dock is {dock_width() / base:.3f}x, not 0.6x")
+                open_settings()
+                _assert(size_ui()["text"] == "60%", f"after a reload Settings says {size_ui()['text']}")
+                tap("#panelContent .panelActionBtn")
+                close_panel()
+                if pin() == "true":
+                    tap("#pinBarButton", in_toolbar=True)
+                notes.append("60% kept after a reload")
+                return "; ".join(notes)
+            check("13. Toolbar and Settings", toolbar_and_settings)
+
             if errors:
                 results.append(("0. Page errors", False, "; ".join(errors[:3])))
             else:
@@ -439,7 +708,7 @@ def main() -> int:
     for name, ok, detail in sorted(results, key=lambda r: int(r[0].split(".")[0])):
         ok_all &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<34}  {detail}")
-    return 0 if ok_all and len(results) == 13 else 1
+    return 0 if ok_all and len(results) == 14 else 1
 
 
 if __name__ == "__main__":

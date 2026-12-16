@@ -1139,15 +1139,18 @@ body.view-mode {
   }
 }
 /*
- * RemoteX: phone mouse dock sizing. The keyboard button sits to the right of
- * the dock; --dock-shift moves the dock left by half the button's width plus
- * the gap, so the two are centred as a group. The keyboard button's left edge
- * is --dock-kb-offset from the screen centre: 89px * scale + 12px gap - shift.
+ * RemoteX: phone mouse dock sizing. --dock-scale is the dock's normal size on
+ * this screen; --dock-user is the size chosen in Settings (1 = 100%), set by
+ * mobile-ui.js as far as it fits. The keyboard button sits to the right of the
+ * dock; --dock-shift moves the dock left by half the button's width plus the
+ * gap, so the two are centred as a group. The keyboard button's left edge is
+ * 89px * size + 12px gap - shift from the screen centre, and it rises with the
+ * dock's buttons when the dock is made bigger.
  */
 #viewer {
   --dock-scale: 1;
+  --dock-size: calc(var(--dock-scale) * var(--dock-user, 1));
   --dock-shift: 0px;
-  --dock-kb-offset: 101px;
   --dock-kb-size: 46px;
   --dock-kb-icon: 20px;
   --dock-kb-lift: 16px;
@@ -1158,7 +1161,7 @@ body.view-mode {
   left: calc(50% - var(--dock-shift));
   bottom: 0;
   transform-origin: center bottom;
-  transform: translateX(-50%) scale(var(--dock-scale));
+  transform: translateX(-50%) scale(var(--dock-size));
   width: 178px;
   height: calc(100px + env(safe-area-inset-bottom));
   display: grid;
@@ -1195,8 +1198,11 @@ body.view-mode {
 #dockKeyboard {
   position: absolute;
   z-index: 2;
-  left: calc(50% + var(--dock-kb-offset));
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--dock-kb-lift));
+  left: calc(50% + 89px * var(--dock-size) + 12px - var(--dock-shift));
+  bottom: calc(
+    max(12px, env(safe-area-inset-bottom)) +
+      max(0px, var(--dock-kb-lift) + (var(--dock-user, 1) - 1) * 57px * var(--dock-scale))
+  );
   width: var(--dock-kb-size);
   height: var(--dock-kb-size);
   padding: 0;
@@ -1226,13 +1232,11 @@ body.view-mode {
 @media (min-width: 390px) {
   #viewer {
     --dock-scale: 1.12;
-    --dock-kb-offset: 112px;
   }
 }
 @media (min-width: 430px) {
   #viewer {
     --dock-scale: 1.16;
-    --dock-kb-offset: 116px;
   }
 }
 /*
@@ -1244,7 +1248,6 @@ body.view-mode {
 #viewer.dock-roomy {
   --dock-scale: 1.25;
   --dock-shift: 34px;
-  --dock-kb-offset: 89px;
   --dock-kb-size: 56px;
   --dock-kb-icon: 26px;
   --dock-kb-lift: 31px;
@@ -1253,11 +1256,21 @@ body.view-mode {
   #viewer.dock-roomy {
     --dock-scale: 1.4;
     --dock-shift: 35px;
-    --dock-kb-offset: 102px;
     --dock-kb-size: 58px;
     --dock-kb-icon: 28px;
     --dock-kb-lift: 39px;
   }
+}
+/*
+ * A dock too wide to have the keyboard button beside it (a big size chosen in
+ * Settings) is centred on its own, with the button above its right end.
+ */
+#viewer.dock-stacked #mouseDock {
+  left: 50%;
+}
+#viewer.dock-stacked #dockKeyboard {
+  left: calc(50% + 89px * var(--dock-size) - var(--dock-kb-size));
+  bottom: calc((100px + env(safe-area-inset-bottom)) * var(--dock-size) + 8px);
 }
 #dockKeyboard[hidden] {
   display: none;
@@ -1784,6 +1797,45 @@ dialog select:hover {
   border-radius: 9px;
   text-align: center;
 }
+/* RemoteX: Settings panel, mouse size */
+.sizeStepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+}
+.sizeStepper .sizeStep {
+  width: 40px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  font-size: 20px;
+  line-height: 1;
+}
+.sizeStepper .sizeStep:disabled {
+  opacity: 0.35;
+}
+.sizeStepper .sizeValue {
+  min-width: 52px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sizeSlider {
+  display: block;
+  width: 100%;
+  height: 32px;
+  margin: 4px 0 2px;
+  accent-color: var(--accent);
+}
+#panelContent .sizeHint {
+  color: var(--accent-ink);
+}
 .readings {
   font-size: 13px;
   margin: 8px 0;
@@ -2061,9 +2113,43 @@ body:not(.touch-mode) .touch-only {
   background: rgba(255, 255, 255, 0.14);
   margin: 0 2px;
 }
-body.touch-mode #full,
 body.touch-mode #toolbar .divider {
   display: none;
+}
+/*
+ * Touch screens: the toolbar runs almost the whole width, with taller buttons
+ * and bigger icons that share the room equally; Stream keeps its fps label.
+ */
+body.touch-mode #toolbar {
+  width: min(calc(100% - 16px), 600px);
+  justify-content: space-between;
+  gap: 0;
+  padding: 5px;
+}
+body.touch-mode #toolbar button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 2px;
+}
+body.touch-mode #toolbar #qualityButton {
+  flex: 0 0 auto;
+  padding: 0 10px;
+}
+body.touch-mode #toolbar #pinBarButton,
+body.touch-mode #toolbar #updateButton {
+  aspect-ratio: auto;
+  padding: 0 2px;
+}
+body.touch-mode #toolbar button .icon {
+  width: 19px;
+  height: 19px;
+}
+body.touch-mode #toolbar #qualityButton .btnLabel {
+  font-size: 13px;
+}
+body.touch-mode dialog {
+  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
 }
 body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
@@ -2075,7 +2161,10 @@ body.touch-mode #toolbar .touch-only:not([hidden]) {
  * bottom-left corner in portrait, where the dock would cover it.
  */
 body.touch-mode #viewer:has(#mouseDock:not([hidden])) {
-  --dock-top: calc((100px + env(safe-area-inset-bottom)) * var(--dock-scale) + 6px);
+  --dock-top: calc((100px + env(safe-area-inset-bottom)) * var(--dock-size) + 6px);
+}
+body.touch-mode #viewer.dock-stacked:has(#mouseDock:not([hidden])) {
+  --dock-top: calc((100px + env(safe-area-inset-bottom)) * var(--dock-size) + var(--dock-kb-size) + 14px);
 }
 body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   left: 50%;

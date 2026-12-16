@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { dockLayout, loadMouseSize, mouseSizeEvents } from './dock-size.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -107,7 +108,7 @@ export function installMobileUI({
       mouseDock.style.setProperty('--dock-tx', tx + 'px');
       mouseDock.style.setProperty('--dock-ty', ty + 'px');
       mouseDock.style.transition = 'none';
-      mouseDock.style.transform = `translate3d(calc(-50% + ${tx}px), ${ty}px, 0) scale(var(--dock-scale, 1))`;
+      mouseDock.style.transform = `translate3d(calc(-50% + ${tx}px), ${ty}px, 0) scale(var(--dock-size, 1))`;
       const dx = e.clientX - activeDrag.lastX;
       const dy = e.clientY - activeDrag.lastY;
       activeDrag.lastX = e.clientX;
@@ -388,7 +389,23 @@ function installDockRoom(mouseDock) {
       dockFitsBelowPicture(stage.clientWidth, stage.clientHeight, video.videoWidth,
         video.videoHeight, dockHeight),
     );
+    // The size chosen in Settings, as far as it fits this screen (dock-size.js).
+    const css = getComputedStyle(viewer);
+    const layout = dockLayout({
+      chosen: loadMouseSize(),
+      base: parseFloat(css.getPropertyValue('--dock-scale')) || 1,
+      shift: parseFloat(css.getPropertyValue('--dock-shift')) || 0,
+      kb: parseFloat(css.getPropertyValue('--dock-kb-size')) || 46,
+      width: viewer.clientWidth || window.innerWidth,
+      height: viewer.clientHeight || window.innerHeight,
+    });
+    viewer.style.setProperty('--dock-user', String(layout.user));
+    viewer.classList.toggle('dock-stacked', layout.stacked);
+    viewer.dataset.mouseSizeShown = String(layout.shown);
+    viewer.dataset.mouseSizeLimited = String(layout.limited);
+    mouseSizeEvents.dispatchEvent(new Event('layout'));
   };
+  mouseSizeEvents.addEventListener('change', sync);
   new ResizeObserver(sync).observe(stage);
   new MutationObserver(sync).observe(mouseDock, { attributes: true, attributeFilter: ['hidden'] });
   video.addEventListener('resize', sync);
