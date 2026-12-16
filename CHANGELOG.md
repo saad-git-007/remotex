@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Full screen** on phones and tablets: the toolbar button that computers already had.
+  Browsers that don't allow it, such as Safari on an iPhone, don't show it.
+- **Settings** in the toolbar on phones and tablets, with **Mouse size**: the mouse
+  buttons and scroll wheel can be made smaller or bigger, from 25% to 200% of their normal
+  size, with a slider or − and +, and are reset with one tap. The dock changes as you
+  go, and the size is kept on the device. A size too big for the screen is shown as big
+  as fits, and Settings says so; when the dock is too wide to have the keyboard button
+  beside it, the button moves above it.
+
+### Changed
+- On phones and tablets the toolbar runs almost the whole width of the screen and is a
+  little taller, with bigger icons.
+
 ## RemoteX 2.1.0-rx8 (2026-12-15)
 
 ### Fixed

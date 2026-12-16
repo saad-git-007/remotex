@@ -107,6 +107,7 @@ them.
 | **Copy on the desktop, paste on the phone** | Not sent to the viewer | Each desktop copy is pushed to the viewer as it happens (XFixes), so Ctrl+C on the PC reaches the phone's clipboard |
 | **File manager** | Files only go from the viewer to the host, by drag and drop, into `~/Downloads`, the Desktop or the clipboard. A Linux host can't send files back. | A **Files** button in the toolbar browses the host's home folder. Upload files or folders into the folder shown, from a phone too, and download files and whole folders (as ZIP files) from the host to the viewing device. Each transfer shows a progress bar with the percentage, size and speed. |
 | **Cmd key on a Mac or iPad keyboard** | Sent as Super, so Cmd shortcuts open GNOME menus | Sent as Ctrl, so Cmd+C, Cmd+V, Cmd+Z and Cmd+A work as they do on the Mac |
+| **Phone toolbar and mouse** | No full-screen button on phones and tablets; the mouse buttons have one size | The toolbar runs the screen's width with bigger buttons, has **Full screen** (where the browser allows it; iPhones don't) and **Settings**, where the mouse buttons and scroll wheel can be sized from 25% to 200% |
 | **Phone special-keys bar** | Ctrl, Super, Alt, Shift, ^C, ^V | Ctrl, Ctrl+R, Ctrl+C, Ctrl+V, Ctrl+Shift+V (terminal paste) and Shift+← (extend selection) |
 | **Host panel** | Wayland window | X11 window. Its QR code snaps to whole pixels so phones scan it reliably. |
 | **QR code in a terminal** | Not available | `remotex qr` prints the viewer address as a QR code |
@@ -409,8 +410,10 @@ headless Chromium as the viewer. It then checks:
 The phone test emulates Chrome on Android (touch, mobile viewport, IME input) against a
 Tk text box on its own Xvfb display. It checks soft-keyboard typing with non-US
 characters, predictive-text commits, pasted multi-line text, the key bar, copy to and
-paste from the phone clipboard, sticky Ctrl, Caps Lock, and that the keyboard map is
-back to its original state after the host exits.
+paste from the phone clipboard, sticky Ctrl, Caps Lock, that the keyboard map is back to
+its original state after the host exits, the mouse dock's layout, and every toolbar
+button, full screen and the mouse size setting, with the dock's buttons and wheel still
+reaching the desktop at other sizes.
 
 They need `Xvfb`, `xev`, `xclock`, `xclip`, Playwright with Chromium, and OpenCV. A real
 VA-API or NVENC GPU is also required, which is why CI runs the build, unit tests and

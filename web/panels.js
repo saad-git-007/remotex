@@ -1,6 +1,15 @@
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
+import {
+  MOUSE_SIZE_DEFAULT,
+  MOUSE_SIZE_MAX,
+  MOUSE_SIZE_MIN,
+  MOUSE_SIZE_STEP,
+  loadMouseSize,
+  mouseSizeEvents,
+  saveMouseSize,
+} from './dock-size.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -90,6 +99,7 @@ export function installPanels({
   let statTimer = null;
   let streamUpdates = Promise.resolve();
   let disposeModes = () => {};
+  let disposeSettings = () => {};
   let syncDataSaverUi = null;
   let syncOpenDisplayPanel = null;
   let creatingVirtualDisplay = false;
@@ -169,6 +179,7 @@ export function installPanels({
     clearInterval(statTimer);
     input.releaseAll();
     disposeModes();
+    disposeSettings();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     delete panel.dataset.view;
@@ -184,6 +195,7 @@ export function installPanels({
   panel.addEventListener('close', () => {
     if (panel.open) return;
     disposeModes();
+    disposeSettings();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     clearInterval(statTimer);
@@ -493,6 +505,68 @@ export function installPanels({
       maxBitrateMbps: mode.maxBitrateMbps,
     });
   }
+
+  // RemoteX: Settings (touch screens). The size of the mouse buttons and scroll wheel,
+  // shown live on the dock below while it changes.
+  const settingsButton = $('settingsButton');
+  if (settingsButton) settingsButton.onclick = () => {
+    if (!openPanel(t('toolbar.settings'), settingsButton)) return;
+    panel.dataset.view = 'settings';
+    const row = el('div', null, 'field sizeField');
+    const label = el('span', t('settings.mouseSize'));
+    label.id = 'mouseSizeLabel';
+    const stepper = el('div', null, 'sizeStepper');
+    const stepButton = (text, aria, delta) => {
+      const button = el('button', text, 'sizeStep');
+      button.type = 'button';
+      button.setAttribute('aria-label', aria);
+      button.onclick = () => saveMouseSize(loadMouseSize() + delta);
+      return button;
+    };
+    const smaller = stepButton('−', t('settings.smaller'), -MOUSE_SIZE_STEP);
+    const value = el('output', null, 'sizeValue');
+    value.setAttribute('aria-live', 'polite');
+    const bigger = stepButton('+', t('settings.bigger'), MOUSE_SIZE_STEP);
+    stepper.append(smaller, value, bigger);
+    row.append(label, stepper);
+    const slider = el('input', null, 'sizeSlider');
+    slider.type = 'range';
+    slider.min = String(MOUSE_SIZE_MIN);
+    slider.max = String(MOUSE_SIZE_MAX);
+    slider.step = String(MOUSE_SIZE_STEP);
+    slider.setAttribute('aria-label', t('settings.mouseSizeAria'));
+    slider.oninput = () => saveMouseSize(slider.value);
+    const limitedHint = el('p', null, 'sub sizeHint');
+    const offHint = el('p', t('settings.mouseOff'), 'sub sizeHint');
+    const reset = el('button', t('settings.reset'), 'panelActionBtn');
+    reset.type = 'button';
+    reset.onclick = () => saveMouseSize(MOUSE_SIZE_DEFAULT);
+    content.append(row, slider, limitedHint, el('p', t('settings.mouseSizeDesc'), 'sub'), offHint, reset);
+
+    const viewer = $('viewer');
+    const mouseDock = $('mouseDock');
+    const render = () => {
+      const size = loadMouseSize();
+      if (document.activeElement !== slider || Number(slider.value) !== size) slider.value = String(size);
+      slider.setAttribute('aria-valuetext', size + '%');
+      value.textContent = size + '%';
+      smaller.disabled = size <= MOUSE_SIZE_MIN;
+      bigger.disabled = size >= MOUSE_SIZE_MAX;
+      reset.disabled = size === MOUSE_SIZE_DEFAULT;
+      const limited = viewer?.dataset.mouseSizeLimited === 'true';
+      limitedHint.hidden = !limited;
+      limitedHint.textContent = limited ? t('settings.mouseSizeLimited', { size: viewer.dataset.mouseSizeShown }) : '';
+      offHint.hidden = !mouseDock?.hidden;
+    };
+    const stop = new AbortController();
+    mouseSizeEvents.addEventListener('layout', render, { signal: stop.signal });
+    mouseSizeEvents.addEventListener('change', render, { signal: stop.signal });
+    disposeSettings = () => {
+      stop.abort();
+      disposeSettings = () => {};
+    };
+    render();
+  };
 
   $('qualityButton').onclick = () => {
     if (!openPanel(t('toolbar.stream'), $('qualityButton'))) return;

@@ -14,6 +14,7 @@
     <link rel="modulepreload" href="/api.js" />
     <link rel="modulepreload" href="/codec.js" />
     <link rel="modulepreload" href="/display-mode.js" />
+    <link rel="modulepreload" href="/dock-size.js" />
     <link rel="modulepreload" href="/download.js" />
     <link rel="modulepreload" href="/files.js" />
     <link rel="modulepreload" href="/i18n.js" />
@@ -221,6 +222,13 @@
             <path d="M4.25 6.5h.5m2.25 0h.5m2.25 0h.5m2 0h.5M4.25 9.5h7.5" />
           </svg>
           <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
+        </button>
+        <button id="settingsButton" class="touch-only" aria-haspopup="dialog" aria-expanded="false" aria-label="Settings" data-i18n-aria="toolbar.settings">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.80 7.03 14.54 7.14 14.54 8.86 12.80 8.97 12.08 10.71 13.23 12.02 12.02 13.23 10.71 12.08 8.97 12.80 8.86 14.54 7.14 14.54 7.03 12.80 5.29 12.08 3.98 13.23 2.77 12.02 3.92 10.71 3.20 8.97 1.46 8.86 1.46 7.14 3.20 7.03 3.92 5.29 2.77 3.98 3.98 2.77 5.29 3.92 7.03 3.20 7.14 1.46 8.86 1.46 8.97 3.20 10.71 3.92 12.02 2.77 13.23 3.98 12.08 5.29Z" />
+            <circle cx="8" cy="8" r="2" />
+          </svg>
+          <span class="btnLabel" data-i18n="toolbar.settings">Settings</span>
         </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

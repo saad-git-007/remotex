@@ -226,7 +226,9 @@ function startViewer() {
   const isOsFullscreen = () =>
     !document.fullscreenElement &&
     (window.matchMedia('(display-mode: fullscreen)').matches ||
-      (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
+      // A desktop browser in its own full screen (F11). On phones and tablets a page
+      // fills the screen without being full screen, so only the media query counts.
+      (!touchViewer && window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
     const hideFull = !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
