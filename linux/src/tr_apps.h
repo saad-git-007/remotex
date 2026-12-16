@@ -57,11 +57,24 @@ bool tr_apps_find(const char *id, const char *desktop, tr_app_t *out);
  * The command that opens `app` on extra display `slot` (2..4): terminal apps
  * through x-terminal-emulator, and browsers with their own profile for that
  * display (under `home`), since a browser that is already running elsewhere
- * would otherwise open its window there. Profile folders are created. Returns
- * argc, or -1.
+ * would otherwise open its window there. Profile folders are created. A snap
+ * app starts through `systemd-run --user --scope` (see tr_app_snap_scope()) when
+ * the user's systemd can be reached. Returns argc, or -1.
  */
 int tr_app_launch_argv(const tr_app_t *app, int slot, const char *home, char *buf, size_t cap,
                        char **argv, int max_argv);
+
+/*
+ * A snap app (a command in /snap/bin) starts only inside a systemd scope named
+ * for it, "snap.<snap>.<app>-<uuid>.scope". `snap run` asks for one over the
+ * session bus, and an extra display's own bus has no systemd on it, so there
+ * snap refuses to start the app. For a program (a name looked up in $PATH, or a
+ * path) that is a snap command, writes a new such unit name and returns true.
+ */
+bool tr_app_snap_scope(const char *program, char *unit, size_t cap);
+
+/* Tests only: where snap commands live (default /snap/bin). */
+void tr_apps_set_snap_bin(const char *dir);
 
 /* True when `name` is an executable file, or one found in $PATH. */
 bool tr_program_exists(const char *name);

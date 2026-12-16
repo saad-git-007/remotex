@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 static int g_checks, g_failed;
@@ -134,6 +136,127 @@ static void write_file(const char *rel, const char *text, mode_t mode) {
 
 #define ENTRY(name, exec) "[Desktop Entry]\nType=Application\nName=" name "\nExec=" exec "\n"
 
+static bool unit_is(const char *unit, const char *tag) {
+    size_t n = strlen(tag);
+    /* <tag>-<36-char uuid>.scope */
+    return strncmp(unit, tag, n) == 0 && unit[n] == '-' && strlen(unit) == n + 1 + 36 + 6 &&
+           strcmp(unit + n + 37, ".scope") == 0 && unit[n + 9] == '-' && unit[n + 14] == '-';
+}
+
+static void link_at(const char *rel, const char *target) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", g_tmp, rel);
+    unlink(path);
+    if (symlink(target, path) != 0) fprintf(stderr, "could not link %s\n", path);
+}
+
+/* Snap apps start in a scope of their own, made by systemd-run. */
+static void test_snap(const char *home) {
+    char snapbin[300], snap[300], path[700], unit[300], other[300];
+    write_file("usr/bin/snap", "#!/bin/sh\n", 0755);
+    write_file("usr/bin/python9", "#!/bin/sh\n", 0755);
+    write_file("snapbin/.keep", "", 0644);
+    snprintf(snapbin, sizeof(snapbin), "%s/snapbin", g_tmp);
+    snprintf(snap, sizeof(snap), "%s/usr/bin/snap", g_tmp);
+    link_at("snapbin/firefox", snap);
+    link_at("snapbin/firefox.geckodriver", snap);
+    link_at("snapbin/geckodriver", "firefox.geckodriver");
+    link_at("snapbin/snap-store", snap);
+    link_at("snapbin/cups.lp", snap);
+    link_at("snapbin/foo_beta", snap);
+    link_at("snapbin/foo_beta.Tool-2", snap);
+    link_at("snapbin/chromium", snap);
+    snprintf(path, sizeof(path), "%s/usr/bin/python9", g_tmp);
+    link_at("snapbin/notsnap", path);
+    link_at("snapbin/loop", "loop2");
+    link_at("snapbin/loop2", "loop");
+    link_at("snapbin/twice", "geckodriver");
+    link_at("snapbin/Bad", snap);
+    link_at("snapbin/-x", snap);
+    link_at("bin/outside", snap);
+    tr_apps_set_snap_bin(snapbin);
+    snprintf(path, sizeof(path), "%s:%s/bin", snapbin, g_tmp);
+    setenv("PATH", path, 1);
+
+    CHECK(tr_app_snap_scope("firefox", unit, sizeof(unit)) && unit_is(unit, "snap.firefox.firefox"));
+    snprintf(path, sizeof(path), "%s/firefox", snapbin);
+    CHECK(tr_app_snap_scope(path, other, sizeof(other)) && unit_is(other, "snap.firefox.firefox"));
+    CHECK(strcmp(unit, other) != 0);                      /* a new scope each time */
+    CHECK(tr_app_snap_scope("geckodriver", unit, sizeof(unit)) && unit_is(unit, "snap.firefox.geckodriver"));
+    CHECK(tr_app_snap_scope("snap-store", unit, sizeof(unit)) && unit_is(unit, "snap.snap-store.snap-store"));
+    CHECK(tr_app_snap_scope("cups.lp", unit, sizeof(unit)) && unit_is(unit, "snap.cups.lp"));
+    CHECK(tr_app_snap_scope("foo_beta", unit, sizeof(unit)) && unit_is(unit, "snap.foo_beta.foo"));
+    CHECK(tr_app_snap_scope("foo_beta.Tool-2", unit, sizeof(unit)) && unit_is(unit, "snap.foo_beta.Tool-2"));
+    CHECK(!tr_app_snap_scope("notsnap", unit, sizeof(unit)));      /* links elsewhere */
+    CHECK(!tr_app_snap_scope("loop", unit, sizeof(unit)));         /* alias of an alias */
+    CHECK(!tr_app_snap_scope("twice", unit, sizeof(unit)));
+    CHECK(!tr_app_snap_scope("Bad", unit, sizeof(unit)));          /* not a snap name */
+    CHECK(!tr_app_snap_scope("-x", unit, sizeof(unit)));
+    CHECK(!tr_app_snap_scope("outside", unit, sizeof(unit)));      /* not in the snap folder */
+    CHECK(!tr_app_snap_scope("zed", unit, sizeof(unit)));
+    CHECK(!tr_app_snap_scope("not-installed", unit, sizeof(unit)));
+    CHECK(!tr_app_snap_scope("firefox", unit, 20));                /* no room */
+
+    /* Launching: wrapped only when systemd-run and the user's systemd are there. */
+    char buf[4096];
+    char *argv[TR_APP_ARGV_MAX];
+    char expect[700];
+    tr_app_t ff, gc, plain, term;
+    char entry[800];
+    snprintf(entry, sizeof(entry),
+             ENTRY("Firefox", "env BAMF_DESKTOP_FILE_HINT=/x/firefox_firefox.desktop %s/firefox %%u"), snapbin);
+    CHECK(parse(entry, &ff));
+    CHECK(parse(ENTRY("Chromium", "chromium %U"), &gc));
+    CHECK(parse(ENTRY("Plain", "zed --new %F"), &plain));
+    CHECK(parse(ENTRY("Lp", "cups.lp") "Terminal=true\n", &term));
+    snprintf(expect, sizeof(expect), "%s/snap/firefox/common/remotex/display-3", home);
+
+    unsetenv("XDG_RUNTIME_DIR");
+    write_file("bin/systemd-run", "#!/bin/sh\n", 0755);
+    int argc = tr_app_launch_argv(&ff, 3, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 5 && strcmp(argv[0], "env") == 0 && strcmp(argv[3], "--profile") == 0 &&
+          strcmp(argv[4], expect) == 0);
+
+    char rt[300];
+    snprintf(rt, sizeof(rt), "%s/run", g_tmp);
+    write_file("run/systemd/.keep", "", 0644);
+    setenv("XDG_RUNTIME_DIR", rt, 1);
+    argc = tr_app_launch_argv(&ff, 3, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 5);                                         /* no systemd socket yet */
+
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un sa = {.sun_family = AF_UNIX};
+    bool fits = snprintf(sa.sun_path, sizeof(sa.sun_path), "%s/systemd/private", rt) < (int)sizeof(sa.sun_path);
+    CHECK(fits && fd >= 0 && bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+    argc = tr_app_launch_argv(&ff, 3, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 12);
+    if (argc == 12) {
+        CHECK(strcmp(argv[0], "systemd-run") == 0 && strcmp(argv[1], "--user") == 0 &&
+              strcmp(argv[2], "--scope") == 0 && strcmp(argv[3], "--quiet") == 0 &&
+              strcmp(argv[4], "--collect") == 0 && strncmp(argv[5], "--unit=", 7) == 0 &&
+              unit_is(argv[5] + 7, "snap.firefox.firefox") && strcmp(argv[6], "--") == 0);
+        CHECK(strcmp(argv[7], "env") == 0 && strncmp(argv[8], "BAMF_DESKTOP_FILE_HINT=", 23) == 0 &&
+              strncmp(argv[9], snapbin, strlen(snapbin)) == 0 && strcmp(argv[10], "--profile") == 0 &&
+              strcmp(argv[11], expect) == 0 && !argv[12]);
+    }
+    argc = tr_app_launch_argv(&gc, 4, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    snprintf(expect, sizeof(expect), "--user-data-dir=%s/snap/chromium/common/remotex/display-4", home);
+    CHECK(argc == 10 && unit_is(argv[5] + 7, "snap.chromium.chromium") && strcmp(argv[7], "chromium") == 0 &&
+          strcmp(argv[8], expect) == 0 && strcmp(argv[9], "--password-store=basic") == 0);
+    argc = tr_app_launch_argv(&plain, 4, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 2 && strcmp(argv[0], "zed") == 0);           /* not a snap: as before */
+    write_file("bin/x-terminal-emulator", "#!/bin/sh\n", 0755);
+    argc = tr_app_launch_argv(&term, 2, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 3 && strcmp(argv[0], "x-terminal-emulator") == 0);   /* the terminal is not a snap */
+    snprintf(path, sizeof(path), "%s/bin/systemd-run", g_tmp);
+    unlink(path);
+    argc = tr_app_launch_argv(&ff, 3, home, buf, sizeof(buf), argv, TR_APP_ARGV_MAX);
+    CHECK(argc == 5);                                         /* no systemd-run */
+    if (fd >= 0) close(fd);
+    unsetenv("XDG_RUNTIME_DIR");
+    tr_apps_set_snap_bin(NULL);
+}
+
 static void test_list(void) {
     snprintf(g_tmp, sizeof(g_tmp), "/tmp/remotex-test-apps-XXXXXX");
     if (!mkdtemp(g_tmp)) {
@@ -228,6 +351,7 @@ static void test_list(void) {
     CHECK(argc == 3 && strcmp(argv[0], "x-terminal-emulator") == 0 && strcmp(argv[1], "-e") == 0 &&
           strcmp(argv[2], "htop") == 0);
     free(apps);
+    test_snap(home);
 
     setenv("PATH", saved_path, 1);
     char cmd[400];
