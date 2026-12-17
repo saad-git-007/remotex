@@ -245,9 +245,11 @@ def viewer_test(base, http, displays, xname, clients, logs, run, main_display, s
             add_from_panel(1)
             wait_grid(2, False, "two displays side by side")
             colour_display("virtual-2")
-            w, h = st()["video"]
-            if abs(w / h - 32 / 9) > 0.05:
-                raise Fail(f"{kind}: side by side picture is {w}x{h}")
+            # The overlay can be there a moment before the first frame of the new size.
+            def picture_is(aspect):
+                w, h = st()["video"]
+                return bool(h) and abs(w / h - aspect) <= 0.05
+            wait_until(lambda: picture_is(32 / 9), 10, what=f"{kind}: a side by side picture")
             wait_until(lambda: colours_ok(host_tiles())[0], 15, what=f"{kind}: each display's colour (1x2)")
 
             # ---- three from the panel, four from the empty cell
@@ -257,9 +259,7 @@ def viewer_test(base, http, displays, xname, clients, logs, run, main_display, s
             press("#gridOverlay .gridAdd")
             wait_grid(4, False, "four displays")
             colour_display("virtual-4")
-            w, h = st()["video"]
-            if abs(w / h - 16 / 9) > 0.05:
-                raise Fail(f"{kind}: 2x2 picture is {w}x{h}")
+            wait_until(lambda: picture_is(16 / 9), 10, what=f"{kind}: a 2x2 picture")
             tiles = host_tiles()
             if [t["id"] for t in tiles] != [main_id, "virtual-2", "virtual-3", "virtual-4"]:
                 raise Fail(f"{kind}: tiles {tiles}")

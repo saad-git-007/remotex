@@ -6,7 +6,8 @@ on it with a throwaway HOME, runtime folder and displays folder, and checks the 
 displays (separate X servers RemoteX runs, see linux/src/tr_vdisplay.h) with tools that
 don't share RemoteX's code: xdpyinfo, xhost, xprop, xclip, and the process table.
 
-  1. Before: no extra displays, no "All displays"; the host offers up to 3 extra
+  1. Before: no extra displays, no "All displays"; the host offers up to 3 extra, or
+     says what to install when openbox is missing
   2. Adding: three extra displays, each its own X server the main display's size, only
      this user let in, no TCP; a fourth is refused; "All displays" lists them in order
      (side by side for two, 2x2 for three or four)
@@ -273,7 +274,28 @@ def main() -> int:
                 raise Fail(f"unexpected displays {ids}")
             if not st.get("virtualDisplays") or st.get("extraDisplaysAllowed") != 3 or st.get("maxDisplays") != 4:
                 raise Fail(f"status {[(k, st.get(k)) for k in ('virtualDisplays', 'extraDisplaysAllowed', 'maxDisplays')]}")
-            return f"main {ids}, up to {st['extraDisplaysAllowed']} extra"
+            if st.get("extraDisplaysMissing") != []:
+                raise Fail(f"missing: {st.get('extraDisplaysMissing')}")
+            # A host that finds everything but openbox: no adding, and it says what's missing.
+            few = tmp / "no-openbox"
+            few.mkdir()
+            for prog in ("Xvfb", "dbus-daemon"):
+                (few / prog).symlink_to(shutil.which(prog, path=env["PATH"]))
+            port = args.port + 1
+            h = spawn([binary, "up", "--no-serve", "--allow-local", "--port", str(port),
+                       "--web-dir", str(repo / "web")], "no-openbox.log", {"PATH": str(few)})
+            try:
+                def other():
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=5) as r:
+                        return json.loads(r.read().decode())
+                st2 = wait_until(other, 15, what="the host without openbox")
+            finally:
+                h.terminate()
+                h.wait(timeout=10)
+            got = {k: st2.get(k) for k in ("virtualDisplays", "extraDisplays", "extraDisplaysMissing")}
+            if got != {"virtualDisplays": False, "extraDisplays": 0, "extraDisplaysMissing": ["openbox"]}:
+                raise Fail(f"without openbox: {got}")
+            return f"main {ids}, up to {st['extraDisplaysAllowed']} extra; without openbox it says so"
         check("1. Before", before_test)
 
         # ---- 2. adding

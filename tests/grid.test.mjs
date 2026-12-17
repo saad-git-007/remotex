@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAddDisplay, emptyCells, gridHit, gridOf, gridView } from '../web/grid.js';
+import { addDisplayNote, canAddDisplay, emptyCells, gridHit, gridOf, gridView } from '../web/grid.js';
 import { filterApps } from '../web/windows.js';
 
 const tile = (id, i, cols, rows) => ({
@@ -67,6 +67,23 @@ test('adding is offered until there are four displays, or the host has its own k
   // Hosts with one virtual display (macOS, Windows): as before.
   assert.equal(canAddDisplay({ displays: [{ id: 'main' }] }), true);
   assert.equal(canAddDisplay({ displays: [{ id: 'main' }, { id: 'v', isVirtual: true }] }), false);
+});
+
+test('when no display can be added, the reason given is the real one', () => {
+  const full = hostWith(grid(['screen', 'virtual-2', 'virtual-3', 'virtual-4'], 2, 2));
+  assert.deepEqual(addDisplayNote(full), ['displays.full', { max: 4 }]);
+  // One display and openbox not installed: this used to say all four were in use.
+  const without = (extra) => hostWith(null, { virtualDisplays: false, ...extra });
+  assert.deepEqual(addDisplayNote(without({ extraDisplaysMissing: ['openbox'] })),
+    ['displays.missing', { programs: 'openbox' }]);
+  assert.deepEqual(addDisplayNote(without({ extraDisplaysMissing: ['Xvfb', 'openbox'] })),
+    ['displays.missing', { programs: 'Xvfb, openbox' }]);
+  assert.deepEqual(addDisplayNote(without({ extraDisplaysMissing: [] })), ['displays.unavailable', {}]);
+  assert.deepEqual(addDisplayNote(without({})), ['displays.unavailable', {}]);
+  assert.equal(addDisplayNote(hostWith(null)), null, 'one can be added');
+  assert.equal(addDisplayNote(hostWith(null, { extraDisplaysAllowed: 0 })), null, 'four monitors');
+  assert.equal(addDisplayNote({ displays: [{ id: 'main' }, { id: 'v', isVirtual: true }] }), null, 'other hosts');
+  assert.equal(addDisplayNote(null), null);
 });
 
 test('the layer shows the grid, one display of it, or nothing', () => {

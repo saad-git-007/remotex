@@ -129,6 +129,12 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_int(&jb, "maxDisplays", TR_GRID_MAX);
         tr_jb_kv_int(&jb, "extraDisplays", extra);
         tr_jb_kv_int(&jb, "extraDisplaysAllowed", allowed);
+        /* What to install before displays can be added, so the viewer can say so. */
+        const char *missing[4];
+        int nmissing = tr_vdisplay_missing(missing, 4);
+        tr_jb_kv_arr_begin(&jb, "extraDisplaysMissing");
+        for (int i = 0; i < nmissing; ++i) tr_jb_str(&jb, missing[i]);
+        tr_jb_arr_end(&jb);
     } else {
         tr_jb_kv_bool(&jb, "virtualDisplays", true);
     }

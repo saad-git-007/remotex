@@ -223,10 +223,19 @@ static int parse_slot(const char *id) {
 
 /* ------------------------------------------------------------------ API */
 
+int tr_vdisplay_missing(const char **out, int max) {
+    static const char *const need[] = {"Xvfb", "openbox", "dbus-daemon", NULL};
+    int n = 0;
+    for (int i = 0; need[i] && n < max; ++i) {
+        if (!tr_proc_find_in_path(need[i])) out[n++] = need[i];
+    }
+    return n;
+}
+
 bool tr_vdisplay_supported(void) {
     char base[512];
-    return base_dir(base, sizeof(base), false) && tr_proc_find_in_path("Xvfb") &&
-           tr_proc_find_in_path("openbox") && tr_proc_find_in_path("dbus-daemon");
+    const char *missing[1];
+    return base_dir(base, sizeof(base), false) && tr_vdisplay_missing(missing, 1) == 0;
 }
 
 bool tr_vdisplay_backend(void) {

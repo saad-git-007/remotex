@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
-import { canAddDisplay } from './grid.js';
+import { addDisplayNote, canAddDisplay } from './grid.js';
 import {
   MOUSE_SIZE_DEFAULT,
   MOUSE_SIZE_MAX,
@@ -377,8 +377,8 @@ export function installPanels({
           addExtraDisplay();
         };
         nodes.push(add);
-      } else if (ownDesktops && hostData.extraDisplaysAllowed > 0) {
-        nodes.push(el('p', t('displays.full', { max: hostData.maxDisplays || 4 }), 'sub displayFull'));
+      } else if (addDisplayNote(hostData)) {
+        nodes.push(el('p', t(...addDisplayNote(hostData)), 'sub displayFull'));
       } else if (!ownDesktops && hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
         const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
         add.type = 'button';
@@ -501,6 +501,7 @@ export function installPanels({
         h.virtualDisplays !== false,
         h.extraDisplays ?? null,
         h.extraDisplaysAllowed ?? null,
+        h.extraDisplaysMissing ?? null,
         (h.displays || []).map((d) => [d.id, d.name, d.width, d.height, d.pixelWidth, d.pixelHeight, Boolean(d.isVirtual), Boolean(d.canRestore), d.kind ?? null, d.tiles?.length ?? 0]),
       ]);
     const initialSignature = listSignature(hostSnapshot);

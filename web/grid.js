@@ -22,6 +22,22 @@ export function canAddDisplay(host) {
   return !(host.displays || []).some((d) => d.isVirtual);
 }
 
+/**
+ * Why "Add display" isn't offered on a host with extra displays, as [phrase, values]:
+ * there are four already, or the host can't make them, with what it needs installed.
+ * Null when one can be added, or when there is nothing to say.
+ */
+export function addDisplayNote(host) {
+  if (host?.virtualDisplayKind !== 'desktop' || canAddDisplay(host)) return null;
+  const allowed = Number(host.extraDisplaysAllowed || 0);
+  if (allowed <= 0) return null;
+  if (Number(host.extraDisplays || 0) >= allowed) return ['displays.full', { max: host.maxDisplays || 4 }];
+  const missing = Array.isArray(host.extraDisplaysMissing) ? host.extraDisplaysMissing : [];
+  return missing.length
+    ? ['displays.missing', { programs: missing.join(', ') }]
+    : ['displays.unavailable', {}];
+}
+
 /** The display a press at (x, y) of the grid goes to: the host's rule (tr_grid_hit). */
 export function gridHit(grid, x, y) {
   const count = grid?.tiles?.length || 0;
