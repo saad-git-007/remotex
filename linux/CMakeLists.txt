@@ -198,7 +198,7 @@ target_include_directories(remotex PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.1.0-rx11")
+  set(TAILREMOTE_VERSION "2.1.0-rx12")
 endif()
 target_compile_definitions(remotex PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## RemoteX 2.1.0-rx12 (2026-12-16)
 
 ### Fixed
 - The display menu said "All 4 displays are in use" with only one display when the computer
