@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The display menu said "All 4 displays are in use" with only one display when the computer
+  can't make extra displays, for example because openbox isn't installed. It now says what
+  to install. The message about four displays shows only when there are four.
+
 ## RemoteX 2.1.0-rx11 (2026-12-16)
 
 ### Fixed

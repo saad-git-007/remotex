@@ -229,6 +229,8 @@ const DICT = {
     'displays.count': '{n} of {max}',
     'displays.addTitle': 'Open another desktop next to this one. Up to {max} displays in all, shown together.',
     'displays.full': 'All {max} displays are in use.',
+    'displays.missing': 'To add displays, install {programs} on the remote computer.',
+    'displays.unavailable': 'Displays can’t be added on this computer.',
     'displays.gridMeta': '{n} displays · {cols} × {rows}',
     'displays.gridMetaRow': '{n} displays side by side',
     'displays.extraMeta': 'own desktop',

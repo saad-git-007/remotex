@@ -10,6 +10,7 @@ static void set_err(char *err, size_t cap) {
 
 bool tr_vdisplay_supported(void) { return false; }
 bool tr_vdisplay_backend(void) { return false; }
+int tr_vdisplay_missing(const char **out, int max) { (void)out; (void)max; return 0; }
 int tr_vdisplay_list(tr_vdisplay_t *out, int max) { (void)out; (void)max; return 0; }
 bool tr_vdisplay_lookup(const char *id, tr_vdisplay_t *out) { (void)id; (void)out; return false; }
 bool tr_vdisplay_is_id(const char *id) { (void)id; return false; }

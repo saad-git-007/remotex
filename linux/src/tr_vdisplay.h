@@ -39,6 +39,9 @@ typedef struct {
 /* True when extra displays can be made here (Xorg build, Xvfb, openbox and dbus-daemon installed). */
 bool tr_vdisplay_supported(void);
 
+/* The programs extra displays need that aren't installed here, by name. Returns how many (at most max). */
+int tr_vdisplay_missing(const char **out, int max);
+
 /* True on the Xorg host, where extra displays are this module's (even if Xvfb is missing). */
 bool tr_vdisplay_backend(void);
 
